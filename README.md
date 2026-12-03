@@ -86,6 +86,17 @@ The Super Admin overview (`/super-admin`, auto-refreshes every 30 s) shows admin
 - **Pay online** appears next to the manual payment button on lab orders, pharmacy bills and completed ambulance trips. The server raises a Razorpay order, verifies the checkout signature, confirms the payment with Razorpay, and records it through the module's normal payment logic (mode UPI / Card / Bank Transfer, reference `Razorpay pay_…`).
 - If the browser closes after paying, or a captured payment cannot be recorded (e.g. the balance was settled in cash meanwhile), the attempt stays listed; **Check** asks Razorpay again. Payments needing attention are flagged on the Payment Gateway page.
 
+## ABDM (Ayushman Bharat Digital Mission)
+
+Built on the ABDM V3 APIs (`lib/abdm/`). The super admin sets it up under **Super Admin → ABDM Integration**: environment (sandbox / production), client ID and secret (stored encrypted), HFR facility ID, the public HTTPS **bridge URL**, and optionally an SMS gateway URL for linking OTPs. **Test** opens a gateway session; **Register bridge** points ABDM's callbacks at `{bridge URL}/api/v3/…`. HIP / HIU services are linked to the bridge on the ABDM facility portal.
+
+- **M1 – ABHA**: create an ABHA with Aadhaar OTP (mobile verification and ABHA address included) or verify an existing one by ABHA number, mobile or Aadhaar; download the ABHA card. Used from **Register patient → Fill from ABHA**, the patient page, and the ABDM **ABHA Desk**. Aadhaar numbers and OTPs go to ABDM RSA-encrypted and are never stored. Patients get read-only `abhaNumber` / `abhaAddress` fields; doctors get an `hprId` field (HPR).
+- **Scan & Share**: patients scan the facility QR in their ABHA app; they are registered (or matched) automatically and given a daily token. Incomplete profiles wait in the **Scan & Share** queue to register, match or dismiss.
+- **M2 – HIP**: consultations, completed OPD visits, discharges and reported lab orders become care contexts. They are linked to the patient's ABHA automatically (link token → care contexts) and can be discovered and linked by the patient from their app (OTP sent through the configured SMS gateway). With the patient's consent, records are sent as FHIR R4 documents (NRCeS OPConsultRecord, DiagnosticReportRecord, DischargeSummaryRecord), encrypted with Fidelius ECDH (Curve25519) + AES-GCM.
+- **M3 – HIU**: **Record Requests** asks a patient for records held elsewhere (purpose, record types, period, erase date, requesting doctor's HPR ID / registration no.). Granted records arrive encrypted, are decrypted and shown in a FHIR viewer, every view is audited, and they are deleted automatically on the erase date or when consent is revoked.
+- **Gateway Activity** lists every call and callback (no clinical content; kept 180 days). Callbacks are verified against ABDM's signing keys and de-duplicated by `REQUEST-ID`.
+- Going live needs ABDM's functional review and a security (WASA) audit of the deployed site; these are outside the software.
+
 ## API
 
 All responses follow `{ success: true, data, pagination? }` or `{ success: false, error: { message, fields? } }`.
@@ -114,6 +125,12 @@ All responses follow `{ success: true, data, pagination? }` or `{ success: false
 | `POST /api/payments/razorpay/orders` · `POST /api/payments/razorpay/verify` | `{ kind: lab_order \| pharmacy_sale \| ambulance_trip, id, amount }` → checkout options; verify `{ txnId, razorpay_order_id, razorpay_payment_id, razorpay_signature }`. |
 | `GET /api/payments/razorpay/transactions?kind=&id=&status=&q=` · `POST …/transactions/:id/sync` | Online payments (admins see their own); sync re-checks an order with Razorpay. |
 | `GET /api/activity` · `GET /api/monitoring` | Super admin only. |
+| `GET/PUT /api/abdm/config` · `POST /api/abdm/config/{test,bridge,services}` · `GET /api/abdm/status` | ABDM settings (super admin); status for the UI. |
+| `POST /api/abdm/abha` | ABHA desk steps `{ action: enrol-otp \| enrol-verify \| mobile-otp \| mobile-verify \| address-suggestions \| address-create \| login-otp \| login-verify \| choose-account \| state \| card \| link, flowId?, … }`. |
+| `GET/POST /api/abdm/patients/:id` | A patient's ABHA link and linked records; `{ action: sync \| sms \| unlink }`. |
+| `GET /api/abdm/shares?date=` · `GET/POST /api/abdm/shares/:id` | Scan & Share queue; `{ action: match, patient }` or `{ action: dismiss }`. |
+| `GET /api/abdm/hip` · `GET/POST /api/abdm/consent-requests` · `GET/POST /api/abdm/consent-requests/:id` · `GET /api/abdm/messages` | Consents for our records and transfers; HIU requests (`{ action: status \| fetch }`) with received records; gateway log. |
+| `POST /api/v3/…` | ABDM callbacks (bridge). Verified with the gateway's signature, not a session. |
 
 Records that are still referenced elsewhere (e.g. a patient with invoices) cannot be deleted.
 

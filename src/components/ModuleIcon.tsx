@@ -2,6 +2,7 @@ import {
   Ambulance,
   ChartColumn,
   Droplet,
+  FileHeart,
   Pill,
   FlaskConical,
   HeartPulse,
@@ -37,6 +38,7 @@ const ICONS = {
   droplet: Droplet,
   pill: Pill,
   chart: ChartColumn,
+  "file-heart": FileHeart,
 } as const;
 
 export function ModuleIcon({ name, ...props }: { name: string } & LucideProps) {

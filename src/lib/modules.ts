@@ -139,6 +139,7 @@ export const MODULE_KEYS = [
   "marketing",
   "accounts",
   "reports",
+  "abdm",
 ] as const;
 
 export type ModuleKey = (typeof MODULE_KEYS)[number];
@@ -252,6 +253,9 @@ export const MODULES: ModuleDef[] = [
           { name: "address", label: "Residential address", type: "textarea", required: true, maxLength: 500, wide: true },
           { name: "emergencyContactName", label: "Emergency contact name", type: "text", maxLength: 120 },
           { name: "emergencyContactPhone", label: "Emergency contact phone", type: "tel" },
+          // Set only by ABHA verification (ABDM module); never typed in.
+          { name: "abhaNumber", label: "ABHA number", type: "text", readOnly: true, search: true, section: "ABHA (Ayushman Bharat Health Account)", hint: "Linked after verifying the patient's ABHA" },
+          { name: "abhaAddress", label: "ABHA address", type: "text", readOnly: true, search: true },
         ],
       },
     ],
@@ -481,6 +485,7 @@ export const MODULES: ModuleDef[] = [
           { name: "specialization", label: "Specialization", type: "select", options: DEPARTMENTS, required: true, list: true },
           { name: "experienceYears", label: "Experience (years)", type: "number", min: 0, max: 70 },
           { name: "registrationNo", label: "Medical registration no.", type: "text", required: true, maxLength: 40, list: true, search: true, hint: "Must be unique across doctors" },
+          { name: "hprId", label: "HPR ID", type: "text", maxLength: 40, search: true, placeholder: "e.g. 71-1234-5678-9012", hint: "Healthcare Professionals Registry ID (ABDM). Used when requesting records from other facilities." },
           { name: "registrationCouncil", label: "Registration council", type: "text", maxLength: 120, placeholder: "e.g. Maharashtra Medical Council" },
           { name: "registrationValidUntil", label: "Registration valid until", type: "date" },
 
@@ -2021,6 +2026,26 @@ export const MODULES: ModuleDef[] = [
           { name: "systemKey", label: "Built-in group", type: "text", readOnly: true },
         ],
       },
+    ],
+  },
+  {
+    key: "abdm",
+    label: "ABDM",
+    description: "Ayushman Bharat Digital Mission: ABHA creation and linking, Scan & Share, linked records and consent-based record exchange",
+    icon: "file-heart",
+    resources: [],
+    sections: [
+      { key: "abha", label: "ABHA Desk", group: "Patients" },
+      { key: "share", label: "Scan & Share", group: "Patients" },
+      { key: "hip", label: "Shared Records (HIP)", group: "Record Exchange" },
+      { key: "hiu", label: "Record Requests (HIU)", group: "Record Exchange" },
+      { key: "activity", label: "Gateway Activity", group: "Record Exchange" },
+    ],
+    collections: [
+      { name: "abdm_patient_links", label: "ABHA links" },
+      { name: "abdm_care_contexts", label: "Linked records" },
+      { name: "abdm_consent_requests", label: "Consent requests" },
+      { name: "abdm_health_records", label: "Received records" },
     ],
   },
   {

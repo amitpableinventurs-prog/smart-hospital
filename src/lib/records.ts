@@ -4,6 +4,7 @@ import { ApiError, escapeRegex, pagination, parsePaging, readJson } from "./api"
 import { logActivity } from "./audit";
 import { connectDB } from "./db";
 import { MODULES, getModule, getResource, patientLinkedResources, resolveRef, type ModuleDef, type RecordValues, type ResourceDef } from "./modules";
+import { onRecordSaved } from "./abdm/hip";
 import { patientTrips } from "./ambulance";
 import { patientInsurance } from "./insurance";
 import { RULES } from "./rules";
@@ -187,6 +188,7 @@ export async function createRecord(moduleKey: string, resourceKey: string, req: 
     throw err;
   }
   await rules.afterSave?.(created.toObject() as Doc, null);
+  onRecordSaved(`${mod.key}.${resource.key}`, created.toObject() as Doc);
   const saved = await model(mod, resource).findById(created._id).populate(refPopulate(resource)).lean<Doc>();
 
   const label = recordLabel(resource, saved!);
@@ -237,6 +239,7 @@ export async function updateRecord(moduleKey: string, resourceKey: string, id: s
     .populate(refPopulate(resource))
     .lean<Doc>();
   await rules.afterSave?.((await M.findById(id).lean<Doc>())!, existing);
+  onRecordSaved(`${mod.key}.${resource.key}`, doc!);
 
   const label = recordLabel(resource, doc!);
   const labels = changed.map((k) => resource.fields.find((f) => f.name === k)?.label ?? k);

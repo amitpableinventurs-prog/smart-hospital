@@ -1,6 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import { AbdmSection } from "@/components/abdm/AbdmSection";
 import { AccountsSection } from "@/components/accounts/AccountsSection";
 import { AmbulanceSection } from "@/components/ambulance/AmbulanceSection";
 import { BillingSection } from "@/components/billing/BillingSection";
@@ -99,6 +100,8 @@ export function ModulePanel({ moduleKey, initialTab }: { moduleKey: ModuleKey; i
         <MarketingSection section={current.key} />
       ) : mod.key === "accounts" ? (
         <AccountsSection section={current.key} />
+      ) : mod.key === "abdm" ? (
+        <AbdmSection section={current.key} />
       ) : null}
     </>
   );

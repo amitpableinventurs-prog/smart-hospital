@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, BadgeCheck, Building2, CalendarDays, ChevronDown, CreditCard, Crown, Gem, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Megaphone, Menu, ReceiptIndianRupee, ShieldCheck, UserCog, X } from "lucide-react";
+import { Activity, BadgeCheck, Building2, CalendarDays, ChevronDown, CreditCard, Crown, FileHeart, Gem, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Megaphone, Menu, ReceiptIndianRupee, ShieldCheck, UserCog, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -59,6 +59,7 @@ export function AppShell({ user, deployment, children }: { user: ShellUser; depl
         { href: "/super-admin/admins", label: "Admins & Access", icon: <UserCog className="size-4" /> },
         { href: "/super-admin/activity", label: "Activity Log", icon: <Activity className="size-4" /> },
         { href: "/super-admin/payments", label: "Payment Gateway", icon: <CreditCard className="size-4" /> },
+        { href: "/super-admin/abdm", label: "ABDM Integration", icon: <FileHeart className="size-4" /> },
         ...(deployment?.mode === "control"
           ? [
               { href: "/super-admin/clients", label: "Clients & Licences", icon: <Building2 className="size-4" /> },
