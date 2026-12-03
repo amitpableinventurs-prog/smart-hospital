@@ -86,3 +86,49 @@ export function patientValuesFromAbha(p: AbhaProfileView): Record<string, string
     ...(address ? { address } : {}),
   };
 }
+
+/* ---------- callback (bridge) URL ---------- */
+
+export interface CallbackUrlRule {
+  label: string;
+  ok: boolean;
+}
+
+const PRIVATE_HOST = /^(localhost|.*\.local|.*\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|0\.0\.0\.0|\[.*\])$/;
+
+/**
+ * The rules the ABDM sandbox portal applies to the callback URL (our bridge URL),
+ * checked on the text as typed: the settings form shows them as a checklist and
+ * the server refuses a URL that fails one.
+ */
+export function checkCallbackUrl(raw: string): { rules: CallbackUrlRule[]; error: string | null; url: string } {
+  const value = raw.trim();
+  const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)(.*)$/i.exec(value);
+  const authority = m?.[2] ?? "";
+  const rest = (m?.[3] ?? "").replace(/\/+$/, "");
+  const https = value.startsWith("https://");
+  const noPort = !!m && !/:/.test(authority.replace(/^[^@]*@/, ""));
+  const plainPath = !!m && /^(\/[a-z0-9-]+)*$/.test(rest);
+  const rules: CallbackUrlRule[] = [
+    { label: "Starts with https://", ok: https },
+    { label: "No port number", ok: noPort },
+    { label: "Only lower-case letters, digits and hyphens after the host name", ok: plainPath },
+  ];
+  if (!value) return { rules, error: null, url: "" };
+
+  let host = "";
+  try {
+    const u = new URL(value);
+    if (u.username || u.password) return { rules, error: "Leave out the user name and password", url: "" };
+    host = u.hostname;
+  } catch {
+    return { rules, error: "Enter a full address, e.g. https://hms.example.in", url: "" };
+  }
+  if (!m || !host) return { rules, error: "Enter a full address, e.g. https://hms.example.in", url: "" };
+  if (!https) return { rules, error: "The callback URL must start with https://", url: "" };
+  if (!noPort) return { rules, error: "Leave out the port number: ABDM only calls the standard HTTPS port", url: "" };
+  if (/[?#]/.test(rest)) return { rules, error: "Enter the base address only, without ? or #", url: "" };
+  if (!plainPath) return { rules, error: "After the host name use only lower-case letters, digits and hyphens", url: "" };
+  if (PRIVATE_HOST.test(host) || !host.includes(".")) return { rules, error: "Use a public address the ABDM gateway can reach, not a local one", url: "" };
+  return { rules, error: null, url: `https://${host}${rest}` };
+}

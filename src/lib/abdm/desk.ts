@@ -5,10 +5,10 @@ import { logActivity } from "../audit";
 import type { SessionUser } from "../session";
 import { isObjectId } from "../validation";
 import { clearConfigCache, ENVIRONMENTS, requireConfig, savedConfig, sealClientSecret, sealSmsUrl, settingsView, type AbdmEnvironment, type AbdmRuntime } from "./config";
-import { abdmCall, sessionToken } from "./gateway";
+import { AbdmError, abdmCall, sessionToken } from "./gateway";
 import { linkPatientRecords, scheduleLinking, sendLinkSms } from "./hip";
 import { serializeRequest } from "./hiu";
-import { formatAbhaNumber } from "./shared";
+import { checkCallbackUrl, formatAbhaNumber } from "./shared";
 import { AbdmCareContext, AbdmConfig, AbdmConsentRequest, AbdmHipConsent, AbdmMessage, AbdmPatientLink, AbdmShare, AbdmTransfer, CONSENT_REQUEST_STATUSES } from "@/models/abdm";
 import { getRecordModel } from "@/models/records";
 
@@ -37,16 +37,10 @@ export async function saveSettings(user: SessionUser, req: Request, body: Body) 
   if (!facilityName) errors.facilityName = "Enter the facility name as registered on HFR";
   const hiuId = text(body.hiuId, 40);
   if (hiuId && !/^[A-Za-z0-9_-]{3,40}$/.test(hiuId)) errors.hiuId = "Letters, digits, - and _ only";
-  const bridgeUrl = text(body.bridgeUrl, 300).replace(/\/+$/, "");
-  if (bridgeUrl) {
-    try {
-      const u = new URL(bridgeUrl);
-      if (u.protocol !== "https:") errors.bridgeUrl = "ABDM only calls HTTPS addresses";
-      else if (u.search || u.hash) errors.bridgeUrl = "Enter the base address only, without ? or #";
-    } catch {
-      errors.bridgeUrl = "Enter a full address, e.g. https://hms.example.in";
-    }
-  }
+  // The callback URL ABDM calls back on: the same rules the ABDM sandbox portal applies.
+  const callback = checkCallbackUrl(text(body.bridgeUrl, 300));
+  if (callback.error) errors.bridgeUrl = callback.error;
+  const bridgeUrl = callback.url;
   const smsUrl = text(body.smsUrl, 1000);
   if (smsUrl) {
     if (!/^https?:\/\//i.test(smsUrl) || !smsUrl.includes("{mobile}") || !smsUrl.includes("{message}")) errors.smsUrl = "A full http(s) address containing {mobile} and {message}";
@@ -102,7 +96,9 @@ export async function settingsAction(user: SessionUser, req: Request, action: st
     return { message: `Connected to the ABDM ${cfg.environment} gateway`, settings: await settingsView() };
   }
   if (action === "bridge") {
-    if (!/^https:\/\//.test(cfg.bridgeUrl)) throw new ApiError(409, "Save the public HTTPS bridge URL first.");
+    if (!cfg.bridgeUrl) throw new ApiError(409, "Save the public HTTPS callback (bridge) URL first.");
+    const callback = checkCallbackUrl(cfg.bridgeUrl);
+    if (callback.error) throw new ApiError(409, `The saved callback URL is not accepted by ABDM: ${callback.error}. Correct it and save.`);
     await abdmCall(cfg, "/api/hiecm/gateway/v3/bridge/url", { method: "PATCH", kind: "bridge-url", body: { url: cfg.bridgeUrl } });
     await AbdmConfig.updateOne({ _id: "abdm" }, { $set: { bridgeRegisteredAt: new Date(), verifiedAt: new Date() } });
     await logActivity({ req, user, action: "update", module: "system", resource: "abdm_settings", entityId: "abdm", entityLabel: cfg.facilityId, summary: `Registered ABDM bridge URL ${cfg.bridgeUrl}` });
@@ -110,7 +106,14 @@ export async function settingsAction(user: SessionUser, req: Request, action: st
   }
   if (action === "services") {
     // Which HIP / HIU services are linked to this bridge (done on the HFR / facility portal).
-    const { data } = await abdmCall<unknown>(cfg, "/api/hiecm/gateway/v3/bridge-services", { kind: "bridge-services" });
+    // With nothing linked yet the sandbox answers 400 {"error":{"code":"ABDM-1001","message":"No data found"}}.
+    const data = await abdmCall<unknown>(cfg, "/api/hiecm/gateway/v3/bridge-services", { kind: "bridge-services" }).then(
+      (r) => r.data,
+      (err) => {
+        if (err instanceof AbdmError && err.code === "ABDM-1001") return [];
+        throw err;
+      },
+    );
     const list = (Array.isArray(data) ? data : Array.isArray((data as { services?: unknown })?.services) ? (data as { services: unknown[] }).services : []) as Record<string, unknown>[];
     const services = list.map((s) => ({
       id: String(s.id ?? ""), name: String(s.name ?? ""), active: s.active !== false,
