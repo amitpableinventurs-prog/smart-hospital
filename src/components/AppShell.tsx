@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, BadgeCheck, Building2, CalendarDays, ChevronDown, CreditCard, Crown, FileHeart, Gem, KeyRound, LayoutDashboard, LogOut, Megaphone, Menu, ReceiptIndianRupee, ShieldCheck, UserCog, X } from "lucide-react";
+import { Activity, BadgeCheck, Building2, CalendarDays, ChevronDown, CreditCard, Crown, FileHeart, Gem, KeyRound, LayoutDashboard, LogOut, Megaphone, Menu, PanelLeftClose, PanelLeftOpen, ReceiptIndianRupee, ShieldCheck, UserCog, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -41,7 +41,14 @@ export interface ShellDeployment {
 
 type Popover = "drawer" | "account";
 
-export function AppShell({ user, deployment, letterhead, children }: { user: ShellUser; deployment?: ShellDeployment; letterhead: Letterhead; children: ReactNode }) {
+/** Cookie that remembers a collapsed (icons-only) side menu; the (app) layout reads it so the first paint is right. */
+const SIDEBAR_COOKIE = "sidebar";
+
+function rememberSidebar(collapsed: boolean) {
+  document.cookie = `${SIDEBAR_COOKIE}=${collapsed ? "collapsed" : "expanded"}; path=/; max-age=31536000; samesite=lax`;
+}
+
+export function AppShell({ user, deployment, letterhead, sidebarCollapsed = false, children }: { user: ShellUser; deployment?: ShellDeployment; letterhead: Letterhead; sidebarCollapsed?: boolean; children: ReactNode }) {
   const pathname = usePathname();
   const tabParam = useSearchParams().get("tab");
   const router = useRouter();
@@ -51,6 +58,13 @@ export function AppShell({ user, deployment, letterhead, children }: { user: She
   const setOpen = (which: Popover | null) => setOpenState(which ? { which, path: pathname } : null);
   const toggle = (which: Popover) => setOpen(openMenu === which ? null : which);
   const [signingOut, setSigningOut] = useState(false);
+  // Desktop side menu: full width or icons only. Remembered for a year in a cookie.
+  const [collapsed, setCollapsed] = useState(sidebarCollapsed);
+  function toggleSidebar() {
+    const next = !collapsed;
+    setCollapsed(next);
+    rememberSidebar(next);
+  }
   const isSuper = user.role === "super_admin";
   // The browser's local date; nothing on the server render, so it never mismatches on hydration.
   const today = useSyncExternalStore(noopSubscribe, todayLabel, () => null);
@@ -115,38 +129,56 @@ export function AppShell({ user, deployment, letterhead, children }: { user: She
 
   /* ---------- Left sidebar ---------- */
 
-  const nav = (
+  /** The side menu: full, or icons only (`mini`, desktop) with the names as tooltips. `onToggle` adds the collapse button. */
+  const renderNav = (mini: boolean, onToggle?: () => void) => (
     <nav className="relative flex h-full flex-col">
       {/* Soft glow behind the brand block */}
       <div className="pointer-events-none absolute -left-16 -top-24 size-64 rounded-full bg-brand-500/25 blur-3xl" aria-hidden />
 
-      <div className="relative px-4 pb-4 pt-5">
-        <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] px-3 py-3 ring-1 ring-inset ring-white/10">
-          <BrandMark brand={deployment?.brand} />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold leading-tight text-white">{deployment?.brand?.appName ?? "MediCare"}</p>
-            <p className="truncate text-[11px] leading-tight text-brand-200/90">{subtitle}</p>
+      <div className={cx("relative pb-4 pt-5", mini ? "px-3" : "px-4")}>
+        {mini ? (
+          <div className="flex flex-col items-center gap-3">
+            <BrandMark brand={deployment?.brand} />
+            {onToggle && <SidebarToggle collapsed onClick={onToggle} />}
           </div>
-        </div>
+        ) : (
+          <div className="flex items-center gap-3 rounded-2xl bg-white/[0.06] py-3 pl-3 pr-2 ring-1 ring-inset ring-white/10">
+            <BrandMark brand={deployment?.brand} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold leading-tight text-white">{deployment?.brand?.appName ?? "MediCare"}</p>
+              <p className="truncate text-[11px] leading-tight text-brand-200/90">{subtitle}</p>
+            </div>
+            {onToggle && <SidebarToggle collapsed={false} onClick={onToggle} />}
+          </div>
+        )}
       </div>
 
-      <div className="relative flex-1 overflow-y-auto px-3 pb-4 [scrollbar-color:rgb(255_255_255/0.15)_transparent]">
-        <NavGroup title={isSuper ? "Super Admin" : "Overview"} items={primary} isActive={isActive} />
-        <NavGroup title={isSuper ? "All Modules" : "My Modules"} items={modules} isActive={isActive} tab={tabParam} empty="No modules allocated yet. Ask the super admin for access." />
+      <div className="relative flex-1 overflow-y-auto overflow-x-hidden px-3 pb-4 [scrollbar-color:rgb(255_255_255/0.15)_transparent] [scrollbar-width:thin]">
+        <NavGroup mini={mini} title={isSuper ? "Super Admin" : "Overview"} items={primary} isActive={isActive} />
+        <NavGroup mini={mini} title={isSuper ? "All Modules" : "My Modules"} items={modules} isActive={isActive} tab={tabParam} empty="No modules allocated yet. Ask the super admin for access." />
       </div>
 
       <div className="relative border-t border-white/10 p-3">
-        <NavGroup title="" items={[{ href: "/account", label: accountLabel, icon: <KeyRound className="size-4" /> }]} isActive={isActive} />
-        <div className="mt-2 flex items-center gap-3 rounded-2xl bg-white/[0.06] p-2.5 ring-1 ring-inset ring-white/10">
-          <Avatar initials={initials} super={isSuper} />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium leading-tight text-white">{user.name}</p>
-            <p className="truncate text-[11px] leading-tight text-brand-200/80">{isSuper ? "Super Admin" : "Admin"}</p>
+        <NavGroup mini={mini} title="" items={[{ href: "/account", label: accountLabel, icon: <KeyRound className="size-4" /> }]} isActive={isActive} />
+        {mini ? (
+          <div className="mt-2 flex flex-col items-center gap-1.5" title={user.name}>
+            <Avatar initials={initials} super={isSuper} />
+            <button onClick={signOut} disabled={signingOut} title="Sign out" aria-label={signingOut ? "Signing out…" : "Sign out"} className="rounded-lg p-2 text-brand-100 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-60">
+              <LogOut className="size-4" />
+            </button>
           </div>
-          <button onClick={signOut} disabled={signingOut} title="Sign out" aria-label={signingOut ? "Signing out…" : "Sign out"} className="rounded-lg p-2 text-brand-100 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-60">
-            <LogOut className="size-4" />
-          </button>
-        </div>
+        ) : (
+          <div className="mt-2 flex items-center gap-3 rounded-2xl bg-white/[0.06] p-2.5 ring-1 ring-inset ring-white/10">
+            <Avatar initials={initials} super={isSuper} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium leading-tight text-white">{user.name}</p>
+              <p className="truncate text-[11px] leading-tight text-brand-200/80">{isSuper ? "Super Admin" : "Admin"}</p>
+            </div>
+            <button onClick={signOut} disabled={signingOut} title="Sign out" aria-label={signingOut ? "Signing out…" : "Sign out"} className="rounded-lg p-2 text-brand-100 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-60">
+              <LogOut className="size-4" />
+            </button>
+          </div>
+        )}
       </div>
     </nav>
   );
@@ -157,7 +189,7 @@ export function AppShell({ user, deployment, letterhead, children }: { user: She
     <ToastProvider>
       <PrintProvider letterhead={letterhead} userName={user.name}>
       <div className="app-backdrop min-h-screen">
-        <aside className={cx("fixed inset-y-0 left-0 z-30 hidden w-68 overflow-hidden border-r border-white/5 lg:block print:!hidden", sidebarBg)}>{nav}</aside>
+        <aside className={cx("fixed inset-y-0 left-0 z-30 hidden overflow-hidden border-r border-white/5 transition-[width] duration-200 lg:block print:!hidden", collapsed ? "w-18" : "w-68", sidebarBg)}>{renderNav(collapsed, toggleSidebar)}</aside>
 
         {openMenu === "drawer" && (
           <div className="fixed inset-0 z-40 lg:hidden print:hidden">
@@ -166,12 +198,12 @@ export function AppShell({ user, deployment, letterhead, children }: { user: She
               <button onClick={() => setOpen(null)} className="absolute right-3 top-3 z-10 rounded-lg p-1.5 text-brand-100 hover:bg-white/10" aria-label="Close menu">
                 <X className="size-5" />
               </button>
-              {nav}
+              {renderNav(false)}
             </aside>
           </div>
         )}
 
-        <div className="lg:pl-68 print:!pl-0">
+        <div className={cx("transition-[padding] duration-200 print:!pl-0", collapsed ? "lg:pl-18" : "lg:pl-68")}>
           {/* ---------- Top bar: date, role and account (modules are in the side menu) ---------- */}
           <header className="border-b border-slate-200/70 bg-white/80 backdrop-blur-xl backdrop-saturate-150 print:hidden">
             <div className="flex h-14 items-center gap-3 px-4 sm:px-6 lg:px-8">
@@ -257,11 +289,21 @@ function Avatar({ initials, super: isSuper }: { initials: string; super?: boolea
   );
 }
 
-function NavGroup({ title, items, isActive, empty, tab }: { title: string; items: NavItem[]; isActive: (i: NavItem) => boolean; empty?: string; tab?: string | null }) {
+/** The button at the top of the side menu that makes it narrow (icons only) or wide again. */
+function SidebarToggle({ collapsed, onClick }: { collapsed: boolean; onClick: () => void }) {
+  const label = collapsed ? "Expand menu" : "Collapse menu";
   return (
-    <div className="mt-5 first:mt-0">
-      {title && <p className="px-3 pb-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-brand-200/60">{title}</p>}
-      {items.length === 0 && empty ? <p className="px-3 py-2 text-xs text-brand-200/80">{empty}</p> : null}
+    <button onClick={onClick} title={label} aria-label={label} aria-expanded={!collapsed} className="shrink-0 rounded-lg p-1.5 text-brand-200 transition-colors hover:bg-white/10 hover:text-white">
+      {collapsed ? <PanelLeftOpen className="size-4.5" /> : <PanelLeftClose className="size-4.5" />}
+    </button>
+  );
+}
+
+function NavGroup({ title, items, isActive, empty, tab, mini }: { title: string; items: NavItem[]; isActive: (i: NavItem) => boolean; empty?: string; tab?: string | null; mini?: boolean }) {
+  return (
+    <div className={cx("first:mt-0", mini ? "mt-3 border-t border-white/10 pt-3 first:border-t-0 first:pt-0" : "mt-5")}>
+      {title && !mini && <p className="px-3 pb-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-brand-200/60">{title}</p>}
+      {items.length === 0 && empty && !mini ? <p className="px-3 py-2 text-xs text-brand-200/80">{empty}</p> : null}
       <ul className="space-y-0.5">
         {items.map((item) => {
           const active = isActive(item);
@@ -270,8 +312,10 @@ function NavGroup({ title, items, isActive, empty, tab }: { title: string; items
               <Link
                 href={item.href}
                 aria-current={active ? "page" : undefined}
+                title={mini ? item.label : undefined}
                 className={cx(
-                  "group relative flex items-center gap-3 rounded-xl px-2.5 py-2 text-sm transition-all duration-150",
+                  "group relative flex items-center rounded-xl py-2 text-sm transition-all duration-150",
+                  mini ? "justify-center px-0" : "gap-3 px-2.5",
                   active
                     ? "bg-linear-to-r from-white/[0.14] to-white/[0.04] font-medium text-white shadow-sm ring-1 ring-inset ring-white/10"
                     : "text-brand-100/85 hover:bg-white/[0.07] hover:text-white"
@@ -286,9 +330,9 @@ function NavGroup({ title, items, isActive, empty, tab }: { title: string; items
                 >
                   {item.icon}
                 </span>
-                <span className="truncate">{item.label}</span>
+                <span className={mini ? "sr-only" : "truncate"}>{item.label}</span>
               </Link>
-              {active && item.sections && item.sections.length > 1 && <SectionNav href={item.href} sections={item.sections} tab={tab} />}
+              {!mini && active && item.sections && item.sections.length > 1 && <SectionNav href={item.href} sections={item.sections} tab={tab} />}
             </li>
           );
         })}

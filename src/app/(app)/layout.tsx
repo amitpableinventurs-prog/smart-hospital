@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { AppShell } from "@/components/AppShell";
 import { BrandTheme } from "@/components/BrandTheme";
@@ -24,6 +25,8 @@ export default async function AuthenticatedLayout({ children }: LayoutProps<"/">
   if (licence.locked?.reason === "not_activated") redirect("/setup");
   const user = await getSessionUser();
   if (!user) redirect("/login");
+  // The side menu is collapsed to icons when the user last left it that way (cookie set by AppShell).
+  const sidebarCollapsed = (await cookies()).get("sidebar")?.value === "collapsed";
   // Suspended, expired or offline too long: nothing but the lock screen until the licence is good again.
   if (licence.locked) {
     return (
@@ -36,7 +39,7 @@ export default async function AuthenticatedLayout({ children }: LayoutProps<"/">
   return (
     <>
       <BrandTheme color={licence.brand.color} />
-      <AppShell user={user} deployment={{ mode: licence.mode, hospitalName: licence.hospitalName, brand: licence.brand }} letterhead={letterhead()}>
+      <AppShell user={user} deployment={{ mode: licence.mode, hospitalName: licence.hospitalName, brand: licence.brand }} letterhead={letterhead()} sidebarCollapsed={sidebarCollapsed}>
         <LicenceBanner licence={licence} canRenew={user.role === "super_admin"} />
         {children}
       </AppShell>
