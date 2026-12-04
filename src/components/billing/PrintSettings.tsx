@@ -193,7 +193,7 @@ function PrintSettingsForm({ data, reload }: { data: Data; reload: () => void })
         </div>
       </div>
 
-      <Card className="xl:sticky xl:top-20 xl:self-start">
+      <Card className="xl:sticky xl:top-6 xl:self-start">
         <CardHeader title="Live preview" description="A sample bill in the template above. Open any bill and choose Print to print it." />
         <div className="max-h-[calc(100vh-11rem)] overflow-auto bg-slate-100 p-4">
           {v.logo === "branding" && !brandingLogo && <div className="mb-3"><Alert tone="amber">No hospital logo is set in branding, so the bill prints without one. Choose “Custom logo” to upload one for bills.</Alert></div>}

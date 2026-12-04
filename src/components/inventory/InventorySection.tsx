@@ -10,6 +10,7 @@ import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { DOC_CONFIG, isDocType, type DocType } from "@/lib/inventory-docs";
 import { useApiQuery } from "@/lib/useApi";
 import { RefSelect, type RefOption } from "../RecordForm";
+import { PrintInfo, periodLabel } from "../print/PrintKit";
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, ErrorState, Field, Kbd, Modal, Pagination, Spinner, StatCard, cx, inputClass, statusTone, useDebounced, useHotkeys, useToast } from "../ui";
 
 const storeRef = { name: "store", label: "Store", type: "ref" as const, ref: "inventory.stores" };
@@ -202,6 +203,7 @@ function StockOverview() {
   const q = useApiQuery<{ rows: StockRow[]; totals: { items: number; value: number; mrpValue: number; reorder: number; expiring: number; expired: number } }>(
     `/api/inventory/stock${qs({ store: store?.id, search: debounced, flag })}`
   );
+  const printScope = [store?.label ?? "All stores", flag && `Filter: ${flag}`, debounced && `Search: “${debounced}”`].filter(Boolean).join(" · ");
   const d = q.data;
 
   function exportCsv() {
@@ -213,7 +215,8 @@ function StockOverview() {
 
   return (
     <div className="space-y-4">
-      <Card className="p-4">
+      <PrintInfo title="Stock Overview" subtitle={printScope} />
+      <Card className="p-4 print-hide">
         <div className="grid gap-3 lg:grid-cols-[minmax(14rem,20rem)_1fr_auto]">
           <StoreSelect value={store} onChange={setStore} />
           <div className="relative">
@@ -503,7 +506,7 @@ function InventoryReports() {
           <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
         </div>
       </Card>
-      <h2 className="hidden text-lg font-bold print:block">{REPORTS.find((r) => r.key === report)?.label}{ranged ? ` · ${formatDate(from)} – ${formatDate(to)}` : ""}{store ? ` · ${store.label}` : ""}</h2>
+      <PrintInfo title={REPORTS.find((r) => r.key === report)?.label ?? "Inventory Report"} subtitle={[ranged ? periodLabel(from, to) : "", report === "expiry" ? `Expiring within ${days} days` : report === "non-moving" ? `No issue for ${days} days` : "", store?.label ?? (report !== "purchases" ? "All stores" : "")].filter(Boolean).join(" · ")} />
       {report === "ledger" && !item ? <Card><EmptyState title="Choose an item" description="The ledger shows every movement of one item with a running balance." /></Card>
         : q.loading ? <Spinner label="Preparing report…" /> : q.error ? <Card><ErrorState message={q.error} onRetry={q.reload} /></Card> : d ? (
           <>

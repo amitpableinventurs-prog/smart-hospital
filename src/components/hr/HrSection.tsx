@@ -11,6 +11,7 @@ import { STAFF_CATEGORIES, STAFF_DEPARTMENTS } from "@/lib/modules";
 import { useApiQuery } from "@/lib/useApi";
 import { FormModal } from "../FormModal";
 import { TableCard } from "../TableCard";
+import { PrintInfo, periodLabel } from "../print/PrintKit";
 import { Alert, Badge, Button, Card, EmptyState, ErrorState, Kbd, Spinner, StatCard, cx, inputClass, statusTone, useDebounced, useHotkeys, useToast } from "../ui";
 import { BiometricAttendance } from "./Biometric";
 
@@ -393,6 +394,7 @@ function HrReports() {
   const d = q.data;
   return (
     <div className="space-y-4">
+      <PrintInfo title="HR & Payroll Report" subtitle={periodLabel(from, to)} />
       <div className="flex flex-wrap items-end gap-3 print:hidden">
         <label className="text-xs font-medium text-slate-600">From<input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className={cx(inputClass, "mt-1")} /></label>
         <label className="text-xs font-medium text-slate-600">To<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className={cx(inputClass, "mt-1")} /></label>

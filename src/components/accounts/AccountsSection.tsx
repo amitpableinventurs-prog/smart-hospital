@@ -12,6 +12,7 @@ import { useApiQuery } from "@/lib/useApi";
 import { RefSelect, type RefOption } from "../RecordForm";
 import { TableCard } from "../TableCard";
 import { Alert, Badge, Button, Card, CardHeader, ConfirmDialog, EmptyState, ErrorState, Field, Kbd, Pagination, Spinner, StatCard, cx, inputClass, useDebounced, useHotkeys, useToast } from "../ui";
+import { PrintInfo, periodLabel, type PrintJob } from "../print/PrintKit";
 import { VOUCHER_KEYS, VOUCHER_TONE, type Voucher } from "./types";
 
 /** Bespoke Accounts tabs: day book, books, final accounts, GST returns and settings. */
@@ -57,8 +58,15 @@ function Loading<T>({ q, children, label }: { q: { data?: T; error: string | nul
   return q.data !== undefined ? <>{children(q.data)}</> : null;
 }
 
-function Toolbar({ children, actions }: { children?: React.ReactNode; actions?: React.ReactNode }) {
+/** Signature boxes at the foot of printed books of account. */
+const SIGNATURES = ["Prepared by", "Checked by", "Authorised signatory"];
+const returnPeriod = (month: string) => `Return period: ${new Date(`${month}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" })}`;
+
+/** Filters and actions above a report; `print` is what the printed report is called. */
+function Toolbar({ children, actions, print }: { children?: React.ReactNode; actions?: React.ReactNode; print?: PrintJob }) {
   return (
+    <>
+    {print && <PrintInfo {...print} />}
     <div className="flex flex-wrap items-end gap-3 print:hidden">
       {children}
       <div className="ml-auto flex flex-wrap gap-2">
@@ -66,6 +74,7 @@ function Toolbar({ children, actions }: { children?: React.ReactNode; actions?: 
         <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
       </div>
     </div>
+    </>
   );
 }
 
@@ -118,6 +127,7 @@ function DayBook() {
   const rows = q.data?.rows ?? [];
   return (
     <div className="space-y-4">
+      <PrintInfo title="Day Book" subtitle={[periodLabel(from, to), type, origin && (origin === "auto" ? "Automatic" : "Manual"), status].filter(Boolean).join(" · ")} signatures={SIGNATURES} />
       <div className="flex flex-wrap gap-2 print:hidden">
         {VOUCHER_TYPES.map((t) => (
           <Link key={t} href={`/accounts/vouchers/new?type=${encodeURIComponent(t)}`}>
@@ -223,7 +233,7 @@ function LedgerStatement() {
   }
   return (
     <div className="space-y-4">
-      <Toolbar actions={q.data && <Button variant="secondary" onClick={() => exportCsv(q.data!)}><FileSpreadsheet className="size-4" /> CSV</Button>}>
+      <Toolbar print={{ title: "Ledger Statement", subtitle: [initial?.label, periodLabel(from, to)].filter(Boolean).join(" · "), signatures: SIGNATURES }} actions={q.data && <Button variant="secondary" onClick={() => exportCsv(q.data!)}><FileSpreadsheet className="size-4" /> CSV</Button>}>
         <div className="w-full sm:w-80">
           <span className="text-xs font-medium text-slate-600">Ledger</span>
           <div className="mt-1"><RefSelect id="stmt-ledger" field={ledgerField} value={ledger} initial={initial} onChange={setLedger} onPick={(o) => setPicked(o ?? undefined)} className={inputClass} /></div>
@@ -281,7 +291,7 @@ function CashBank() {
   const q = useApiQuery<CashBankData>(`/api/accounts/reports/cashbank${qs({ from, to })}`);
   return (
     <div className="space-y-4">
-      <Toolbar>{inputs}</Toolbar>
+      <Toolbar print={{ title: "Cash & Bank Book", subtitle: periodLabel(from, to) }}>{inputs}</Toolbar>
       <Loading q={q} label="Totalling cash and bank…">
         {(d) => (
           <>
@@ -321,7 +331,7 @@ function Outstanding() {
     rows.map((r) => [<Link key={r.id} href={ledgerHref(r.id, undefined, d.asOf)} className="font-medium text-brand-700 hover:underline">{r.name}</Link>, r.group, r.gstin ?? "—", r.phone ?? "—", formatMoney(r.balance)]);
   return (
     <div className="space-y-4">
-      <Toolbar actions={q.data && (
+      <Toolbar print={{ title: "Receivables & Payables", subtitle: periodLabel(null, to) }} actions={q.data && (
         <Button variant="secondary" onClick={() => {
           const d = q.data!;
           downloadCsv(`outstanding_${d.asOf}.csv`, ["Type", "Party", "Group", "GSTIN", "Phone", "Balance"], [...d.receivables.map((r) => ["Receivable", r.name, r.group, r.gstin, r.phone, r.balance]), ...d.payables.map((r) => ["Payable", r.name, r.group, r.gstin, r.phone, r.balance])]);
@@ -366,7 +376,7 @@ function TrialBalance() {
   }
   return (
     <div className="space-y-4">
-      <Toolbar actions={q.data && <Button variant="secondary" onClick={() => exportCsv(q.data!)}><FileSpreadsheet className="size-4" /> CSV</Button>}>{inputs}</Toolbar>
+      <Toolbar print={{ title: "Trial Balance", subtitle: periodLabel(from, to), signatures: SIGNATURES }} actions={q.data && <Button variant="secondary" onClick={() => exportCsv(q.data!)}><FileSpreadsheet className="size-4" /> CSV</Button>}>{inputs}</Toolbar>
       <Loading q={q} label="Preparing trial balance…">
         {(d) => (
           <Card>
@@ -442,7 +452,7 @@ function TStatement({ left, right, leftTitle, rightTitle }: { left: TRow[]; righ
       <div className="flex justify-between border-t-2 border-slate-300 px-4 py-2 text-sm font-semibold"><span>Total</span><span className="tabular-nums">{formatMoney(rows.filter((r) => !r.indent).reduce((s, r) => s + r.amount, 0))}</span></div>
     </div>
   );
-  return <div className="grid divide-y divide-slate-200 md:grid-cols-2 md:divide-x md:divide-y-0">{side(left, leftTitle)}{side(right, rightTitle)}</div>;
+  return <div className="grid divide-y divide-slate-200 md:grid-cols-2 md:divide-x md:divide-y-0 print:break-inside-avoid print:grid-cols-2 print:divide-x print:divide-y-0">{side(left, leftTitle)}{side(right, rightTitle)}</div>;
 }
 
 function block(title: string, b: NominalBlock, from: string, to: string): TRow[] {
@@ -455,7 +465,7 @@ function ProfitLoss() {
   const q = useApiQuery<PlData>(`/api/accounts/reports/pl${qs({ from, to })}`);
   return (
     <div className="space-y-4">
-      <Toolbar>{inputs}</Toolbar>
+      <Toolbar print={{ title: "Profit & Loss Account", subtitle: periodLabel(from, to), signatures: SIGNATURES }}>{inputs}</Toolbar>
       <Loading q={q} label="Preparing profit & loss…">
         {(d) => {
           const gp = d.grossProfit;
@@ -524,7 +534,7 @@ function BalanceSheet() {
     ]);
   return (
     <div className="space-y-4">
-      <Toolbar><DateInput label="As on" value={to} onChange={setTo} max={today()} /></Toolbar>
+      <Toolbar print={{ title: "Balance Sheet", subtitle: periodLabel(null, to), signatures: SIGNATURES }}><DateInput label="As on" value={to} onChange={setTo} max={today()} /></Toolbar>
       <Loading q={q} label="Preparing balance sheet…">
         {(d) => {
           const left = [...rows(d.liabilities), { label: d.profit >= 0 ? "Profit & Loss A/c (profit)" : "Profit & Loss A/c (loss)", amount: d.profit, strong: true }];
@@ -616,7 +626,7 @@ function Gstr1() {
   const hsnRows = (rows: HsnRow[]) => rows.map((h) => [h.hsn, h.desc, h.uqc, h.qty || "—", `${h.rate}%`, ...taxCells(h)]);
   return (
     <div className="space-y-4">
-      <Toolbar actions={q.data && (
+      <Toolbar print={{ title: "GSTR-1 · Outward Supplies", subtitle: returnPeriod(month) }} actions={q.data && (
         <>
           <Button variant="secondary" onClick={() => exportHsn(q.data!)}><FileSpreadsheet className="size-4" /> HSN (CSV)</Button>
           <Button onClick={json} loading={busy}><FileJson className="size-4" /> Download JSON</Button>
@@ -670,7 +680,7 @@ function Gstr3b() {
   const heads = (t: { iamt: number; camt: number; samt: number }) => [formatMoney(t.iamt), formatMoney(t.camt), formatMoney(t.samt)];
   return (
     <div className="space-y-4">
-      <Toolbar>{input}</Toolbar>
+      <Toolbar print={{ title: "GSTR-3B · Summary Return", subtitle: returnPeriod(month) }}>{input}</Toolbar>
       <Loading q={q} label="Preparing GSTR-3B…">
         {(d) => (
           <>
@@ -715,7 +725,7 @@ function ItcRegister() {
   const q = useApiQuery<ItcData>(`/api/accounts/reports/itc${qs({ month })}`);
   return (
     <div className="space-y-4">
-      <Toolbar actions={q.data && (
+      <Toolbar print={{ title: "Input Tax Credit Register", subtitle: returnPeriod(month) }} actions={q.data && (
         <Button variant="secondary" onClick={() => downloadCsv(`purchase-register_${month}.csv`, ["Date", "Document", "Type", "Supplier", "GSTIN", "Invoice no.", "Taxable", "IGST", "CGST", "SGST", "Total", "ITC"],
           q.data!.rows.map((r) => [r.date.slice(0, 10), r.code, r.kind, r.party, r.gstin, r.invoiceNo, r.taxable, r.iamt, r.camt, r.samt, r.total, r.eligible ? "Eligible" : "No GSTIN"]))}><FileSpreadsheet className="size-4" /> CSV</Button>
       )}>{input}</Toolbar>

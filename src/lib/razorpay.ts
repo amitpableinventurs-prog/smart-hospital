@@ -1,5 +1,5 @@
 import "server-only";
-import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import mongoose from "mongoose";
 import { ApiError } from "./api";
 import { logActivity } from "./audit";
@@ -7,37 +7,20 @@ import type { SessionUser } from "./session";
 import { GatewayAccount } from "@/models/payments";
 import { User } from "@/models/User";
 import { orgInfo } from "./org";
+import { openSecret, sealSecret } from "./secret-box";
 
 /* ======================= secret encryption ======================= */
 
-/**
- * Key secrets are encrypted with AES-256-GCM. The key is derived from
- * PAYMENT_KEYS_SECRET, or AUTH_SECRET when that is not set — changing it
- * makes saved secrets unreadable, so they would need to be entered again.
- */
-function cipherKey() {
-  const base = process.env.PAYMENT_KEYS_SECRET || process.env.AUTH_SECRET;
-  if (!base || base.length < 32) throw new Error("Set AUTH_SECRET (or PAYMENT_KEYS_SECRET) to at least 32 characters");
-  return Buffer.from(hkdfSync("sha256", base, "medicare", "razorpay-key-secret", 32));
-}
+const SECRET_PURPOSE = "razorpay-key-secret";
 
 function encrypt(plain: string) {
-  const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", cipherKey(), iv);
-  const enc = Buffer.concat([c.update(plain, "utf8"), c.final()]);
-  return ["v1", iv.toString("base64url"), c.getAuthTag().toString("base64url"), enc.toString("base64url")].join(".");
+  return sealSecret(plain, SECRET_PURPOSE);
 }
 
 function decrypt(stored: string) {
-  const [v, iv, tag, enc] = stored.split(".");
-  if (v !== "v1" || !iv || !tag || !enc) throw new ApiError(500, "Saved Razorpay secret is unreadable. Enter the keys again.");
-  try {
-    const d = createDecipheriv("aes-256-gcm", cipherKey(), Buffer.from(iv, "base64url"));
-    d.setAuthTag(Buffer.from(tag, "base64url"));
-    return Buffer.concat([d.update(Buffer.from(enc, "base64url")), d.final()]).toString("utf8");
-  } catch {
-    throw new ApiError(500, "Saved Razorpay secret is unreadable (the encryption key changed). Enter the keys again.");
-  }
+  const plain = openSecret(stored, SECRET_PURPOSE);
+  if (plain === null) throw new ApiError(500, "Saved Razorpay secret is unreadable (the encryption key changed). Enter the keys again.");
+  return plain;
 }
 
 /* ======================= Razorpay REST ======================= */

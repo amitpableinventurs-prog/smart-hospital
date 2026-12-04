@@ -8,6 +8,7 @@ import { ApiClientError, api, qs } from "@/lib/client";
 import { downloadCsv } from "@/lib/csv";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { useApiQuery } from "@/lib/useApi";
+import { PrintInfo, periodLabel } from "../print/PrintKit";
 import { Alert, Badge, Button, Card, EmptyState, ErrorState, Field, Kbd, Modal, Pagination, Spinner, StatCard, cx, inputClass, statusTone, useDebounced, useHotkeys, useToast } from "../ui";
 import { TableCard } from "../TableCard";
 import { REJECT_REASONS } from "./shared";
@@ -415,7 +416,7 @@ function LabAnalytics() {
           <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
         </div>
       </div>
-      <h2 className="hidden text-lg font-bold print:block">Laboratory report {d ? `${formatDate(d.from)} – ${formatDate(d.to)}` : ""}</h2>
+      <PrintInfo title="Laboratory Analytics Report" subtitle={periodLabel(from, to)} />
 
       {q.loading ? (
         <Spinner label="Preparing analytics…" />

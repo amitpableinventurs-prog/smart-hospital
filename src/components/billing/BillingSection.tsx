@@ -12,6 +12,7 @@ import { useApiQuery } from "@/lib/useApi";
 import { FormModal, numOrUndefined } from "../FormModal";
 import { PrintSettings } from "./PrintSettings";
 import { TableCard } from "../TableCard";
+import { PrintInfo, periodLabel } from "../print/PrintKit";
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, ErrorState, Kbd, Pagination, Spinner, StatCard, cx, inputClass, useDebounced, useHotkeys, useToast } from "../ui";
 import { billTone, payTone, type BillRow, type Shift, type ShiftTotals } from "./types";
 
@@ -520,6 +521,7 @@ function DayClosing() {
   const openShifts = d?.shifts.filter((s) => s.status === "Open") ?? [];
   return (
     <div className="space-y-4">
+      <PrintInfo title="Daily Cash Closing" subtitle={periodLabel(date, date)} signatures={["Cashier", "Accountant", "Authorised signatory"]} />
       <div className="flex flex-wrap items-end gap-3 print:hidden">
         <label className="text-xs font-medium text-slate-600">Date<input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} className={cx(inputClass, "mt-1")} /></label>
         <div className="ml-auto flex gap-2">
@@ -592,8 +594,11 @@ interface Summary {
   register: { code: string; date: string; type: string; patient: string; patientCode: string; payer: string; gross: number; discount: number; gst: number; net: number; paid: number; patientDue: number; payerDue: number; status: string; paymentStatus: string }[];
 }
 
-function RangeBar({ from, to, setFrom, setTo, children }: { from: string; to: string; setFrom: (v: string) => void; setTo: (v: string) => void; children?: React.ReactNode }) {
+/** Date range and actions above a billing report; `title` names the printed report. */
+function RangeBar({ title, from, to, setFrom, setTo, children }: { title: string; from: string; to: string; setFrom: (v: string) => void; setTo: (v: string) => void; children?: React.ReactNode }) {
   return (
+    <>
+    <PrintInfo title={title} subtitle={periodLabel(from, to)} signatures={["Prepared by", "Checked by", "Authorised signatory"]} />
     <div className="flex flex-wrap items-end gap-3 print:hidden">
       <label className="text-xs font-medium text-slate-600">From<input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className={cx(inputClass, "mt-1")} /></label>
       <label className="text-xs font-medium text-slate-600">To<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className={cx(inputClass, "mt-1")} /></label>
@@ -602,6 +607,7 @@ function RangeBar({ from, to, setFrom, setTo, children }: { from: string; to: st
         <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print</Button>
       </div>
     </div>
+    </>
   );
 }
 
@@ -617,7 +623,7 @@ function BillingReports() {
   }
   return (
     <div className="space-y-4">
-      <RangeBar from={from} to={to} setFrom={setFrom} setTo={setTo}><Button variant="secondary" onClick={exportRegister} disabled={!d}><FileSpreadsheet className="size-4" /> Bill register (CSV)</Button></RangeBar>
+      <RangeBar title="Billing Summary Report" from={from} to={to} setFrom={setFrom} setTo={setTo}><Button variant="secondary" onClick={exportRegister} disabled={!d}><FileSpreadsheet className="size-4" /> Bill register (CSV)</Button></RangeBar>
       <Loading q={q} label="Preparing reports…">
         {(d) => (
           <>
@@ -667,7 +673,7 @@ function DoctorFees() {
   }
   return (
     <div className="space-y-4">
-      <RangeBar from={from} to={to} setFrom={setFrom} setTo={setTo}>
+      <RangeBar title="Doctor Fees Report" from={from} to={to} setFrom={setFrom} setTo={setTo}>
         <Button variant="secondary" onClick={exportLines} disabled={!d}><FileSpreadsheet className="size-4" /> Fee lines (CSV)</Button>
         <Link href="/m/billing?tab=doctor_payouts"><Button variant="secondary"><Wallet className="size-4" /> Record payouts</Button></Link>
       </RangeBar>

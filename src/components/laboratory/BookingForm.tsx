@@ -263,7 +263,7 @@ export function BookingForm({ initialPatient }: { initialPatient?: RefOption }) 
           </Card>
         </div>
 
-        <Card className="h-fit lg:sticky lg:top-20">
+        <Card className="h-fit lg:sticky lg:top-6">
           <CardHeader title="Lab bill" />
           <div className="space-y-4 p-5">
             <dl className="space-y-1.5 text-sm tabular-nums">

@@ -6,6 +6,7 @@ import { normalizePin } from "./biometric";
 import { CLOSED_TOKEN_STATUSES, WEEKDAYS, type RecordValues } from "./modules";
 import { WORKING_STATUSES, assertAvailable, assertMonthOpen, checkLeaveBalance, countLeaveDays, rosteredShifts } from "./hr";
 import { billOutstanding } from "./inventory";
+import { AbdmCareContext, AbdmPatientLink } from "@/models/abdm";
 import { ACTIVE_TRIP_STATUSES, Trip } from "@/models/ambulance";
 import { Bill } from "@/models/billing";
 import { nextSerial } from "@/models/Counter";
@@ -173,6 +174,11 @@ export const RULES: Record<string, ResourceRules> = {
       blockIfReferenced(await PreAuth.countDocuments({ patient: d._id }), "insurance pre-auth(s)");
       blockIfReferenced(await Claim.countDocuments({ patient: d._id }), "insurance claim(s)");
       blockIfReferenced(await Trip.countDocuments({ patient: d._id }), "ambulance trip(s)");
+    },
+    // The ABHA link and its (unlinked) record list go with the patient.
+    afterDelete: async (d) => {
+      await AbdmPatientLink.deleteOne({ patient: d._id });
+      await AbdmCareContext.deleteMany({ patient: d._id });
     },
   },
 

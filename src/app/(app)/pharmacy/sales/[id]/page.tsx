@@ -205,9 +205,16 @@ export default function SaleBillPage() {
             </dl>
           </div>
 
-          <footer className="mt-8 flex items-end justify-between border-t border-slate-200 pt-3 text-xs text-slate-500">
-            <p>Goods once sold will be taken back only as per pharmacy policy. Billed by {sale.createdByName ?? "—"} · {formatDateTime(sale.createdAt)}</p>
-            <p className="text-right">Authorised signatory</p>
+          <footer className="mt-10 grid grid-cols-[1fr_auto] items-end gap-10 border-t border-slate-200 pt-3 text-xs text-slate-500 print:break-inside-avoid">
+            <div className="space-y-1">
+              <p>Goods once sold will be taken back only as per pharmacy policy.</p>
+              <p>Billed by {sale.createdByName ?? "—"} · {formatDateTime(sale.createdAt)}</p>
+              <p className="text-[10px] text-slate-400">This is a computer-generated invoice.</p>
+            </div>
+            <div className="w-48 text-center">
+              <p className="mb-10 text-[10px] text-slate-500">For {sale.store.name}</p>
+              <p className="border-t border-slate-500 pt-1 font-medium text-slate-700">Authorised signatory</p>
+            </div>
           </footer>
         </div>
       </Card>

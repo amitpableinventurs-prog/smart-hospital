@@ -4,6 +4,7 @@ import { ArrowLeft, Lock, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
+import { AbdmPatientCard } from "@/components/abdm/AbdmPatientCard";
 import { RecordModal } from "@/components/ResourceManager";
 import { Badge, Button, Card, CardHeader, ConfirmDialog, EmptyState, ErrorState, Spinner, statusTone, useToast } from "@/components/ui";
 import { api } from "@/lib/client";
@@ -156,6 +157,7 @@ export default function PatientDetailsPage() {
               <Info label="Phone" value={patient.emergencyContactPhone ?? "—"} />
             </dl>
           </Card>
+          <AbdmPatientCard patientId={patient.id} patientName={patient.fullName} onChanged={load} />
         </div>
       </div>
 

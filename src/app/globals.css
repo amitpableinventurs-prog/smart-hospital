@@ -84,3 +84,171 @@ body {
     background-repeat: no-repeat;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Printing
+   Every print: white paper, A4 by default (documents such as bills and labels
+   set their own @page). Report screens registered with <PrintInfo> print as a
+   formal report (components/print/PrintKit.tsx): letterhead, title, bordered
+   tables, signatures, running footer and page numbers; the app's own chrome
+   (page titles, tabs, filters, buttons) is left off the paper.
+   --------------------------------------------------------------------------- */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  @page report {
+    size: A4;
+    margin: 14mm 12mm 16mm;
+    @bottom-left {
+      font: 7.5pt ui-sans-serif, system-ui, sans-serif;
+      color: #64748b;
+    }
+    @bottom-right {
+      font: 7.5pt ui-sans-serif, system-ui, sans-serif;
+      color: #64748b;
+    }
+  }
+
+  html,
+  body,
+  .app-backdrop {
+    background: #fff !important;
+  }
+  body {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* ---- Report mode ---- */
+  main[data-print-report] {
+    page: report;
+    font-size: 9.5pt;
+    color: #0f172a;
+  }
+  main[data-print-report] :is(.page-header, [role="tablist"], [data-ui="button"], [data-ui="empty-icon"], .print-hide) {
+    display: none !important;
+  }
+  main[data-print-report] a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+  /* Filter panels (a card of form controls with no table) and icon-only row actions. */
+  main[data-print-report] [data-ui="card"]:has(input, select, [role="combobox"]):not(:has(table, [data-ui="stat"])),
+  main[data-print-report] :is(a, button)[title]:has(> svg:only-child),
+  main[data-print-report] :is(a, button)[aria-label]:has(> svg:only-child) {
+    display: none !important;
+  }
+  main[data-print-report] :is(.overflow-x-auto, .overflow-y-auto, .overflow-auto, .overflow-hidden) {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  main[data-print-report] .space-y-4 > :not(:last-child) {
+    margin-bottom: 10px !important;
+  }
+
+  /* Cards become plain ruled boxes. */
+  /* An outline, not a border: Chromium drops the side borders of a box split across pages. */
+  main[data-print-report] [data-ui="card"] {
+    border: 0 !important;
+    outline: 1px solid #94a3b8;
+    outline-offset: -1px;
+    border-radius: 3px !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+  main[data-print-report] [data-ui="card"] > .border-b:first-child {
+    padding: 5px 8px !important;
+    background: #e2e8f0 !important;
+    border-bottom: 1px solid #94a3b8 !important;
+    break-after: avoid;
+  }
+  main[data-print-report] [data-ui="card"] h2,
+  main[data-print-report] [data-ui="card"] h3 {
+    font-size: 9.5pt !important;
+    font-weight: 700 !important;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  /* Summary figures in one compact row. */
+  main[data-print-report] .grid:has(> [data-ui="stat"]) {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+  main[data-print-report] [data-ui="stat"] {
+    padding: 6px 8px !important;
+    break-inside: avoid;
+    border: 1px solid #94a3b8 !important;
+    border-radius: 3px !important;
+    box-shadow: none !important;
+    background: #fff !important;
+  }
+  main[data-print-report] [data-ui="stat"] p:first-child {
+    font-size: 7.5pt !important;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  main[data-print-report] [data-ui="stat"] p:nth-child(2) {
+    margin-top: 2px !important;
+    font-size: 12.5pt !important;
+  }
+  main[data-print-report] [data-ui="stat"] p:nth-child(3) {
+    font-size: 7.5pt !important;
+  }
+  main[data-print-report] [data-ui="stat"] > .relative > :last-child:not(.min-w-0) {
+    display: none !important;
+  }
+
+  /* Tables: ruled, compact, header repeated on every page. */
+  main[data-print-report] table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 8.5pt !important;
+  }
+  main[data-print-report] thead {
+    display: table-header-group;
+  }
+  main[data-print-report] tfoot {
+    display: table-row-group;
+  }
+  main[data-print-report] tr {
+    break-inside: avoid;
+  }
+  main[data-print-report] :is(th, td) {
+    padding: 3px 6px !important;
+    white-space: normal !important;
+    vertical-align: top;
+  }
+  main[data-print-report] :is(th, td).tabular-nums,
+  main[data-print-report] :is(th, td).text-right {
+    white-space: nowrap !important;
+  }
+  main[data-print-report] th {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    font-size: 7.5pt !important;
+    border-bottom: 1px solid #64748b !important;
+  }
+  main[data-print-report] td {
+    border-bottom: 1px solid #e2e8f0 !important;
+  }
+  main[data-print-report] :is(tfoot td, tr.font-semibold td, tr.font-bold td) {
+    border-top: 1px solid #64748b !important;
+    font-weight: 700;
+  }
+  main[data-print-report] tbody tr {
+    background: transparent !important;
+  }
+
+  /* Status badges as plain outlined text. */
+  main[data-print-report] [data-ui="badge"] {
+    background: none !important;
+    padding: 0 3px !important;
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1;
+    border-radius: 3px !important;
+    font-size: 7.5pt !important;
+  }
+}

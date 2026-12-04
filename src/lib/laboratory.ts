@@ -11,6 +11,7 @@ import { nextAccession, nextCode } from "@/models/Counter";
 import { LabOrder, ORDER_SOURCES, PRIORITIES, REJECT_REASONS, type LabOrderDoc } from "@/models/laboratory";
 import { getRecordModel } from "@/models/records";
 import { orgInfo } from "./org";
+import { scheduleLinking } from "./abdm/hip";
 
 type Doc = Record<string, unknown> & { _id: Types.ObjectId };
 type OrderDoc = mongoose.HydratedDocument<LabOrderDoc>;
@@ -670,6 +671,8 @@ export async function itemAction(orderId: string, itemId: string, body: Record<s
   recompute(order);
   await save(order);
   await audit(req, user, order, summary);
+  // A reported lab order becomes a record the patient can see in their ABHA app.
+  if (action === "approve") scheduleLinking(String(order.patient));
   return getOrder(orderId);
 }
 
