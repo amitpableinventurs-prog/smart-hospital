@@ -25,6 +25,12 @@ export const ENVIRONMENTS = {
 } as const;
 export type AbdmEnvironment = keyof typeof ENVIRONMENTS;
 
+/**
+ * Development only: ABDM_MOCK_GATEWAY sends every gateway and ABHA call to a
+ * local mock instead (scripts/abdm-mock/run.mjs). Ignored in production.
+ */
+const MOCK_GATEWAY = process.env.NODE_ENV !== "production" ? process.env.ABDM_MOCK_GATEWAY?.trim().replace(/\/+$/, "") || null : null;
+
 const SECRET_PURPOSE = "abdm-client-secret";
 const SMS_PURPOSE = "abdm-sms-url";
 
@@ -81,8 +87,8 @@ function toRuntime(doc: ConfigDoc): AbdmRuntime | null {
   if (!doc.clientId || !secret || !doc.facilityId) return null;
   return {
     environment: (doc.environment as AbdmEnvironment) ?? "sandbox",
-    gateway: env.gateway,
-    abha: env.abha,
+    gateway: MOCK_GATEWAY ?? env.gateway,
+    abha: MOCK_GATEWAY ? `${MOCK_GATEWAY}/abha/api` : env.abha,
     cmId: env.cmId,
     clientId: doc.clientId,
     clientSecret: secret,

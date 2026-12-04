@@ -107,7 +107,8 @@ async function loadFlow(user: SessionUser, id: unknown) {
 }
 
 async function view(flow: FlowDoc, message: string | null = null): Promise<AbhaFlowView> {
-  const profile = flow.profile ? normalizeProfile({ ...flow.profile, photo: flow.profile.photo }) : null;
+  // A plain copy: spreading the Mongoose subdocument would give its internals, not the profile fields.
+  const profile = flow.profile ? normalizeProfile(flow.toObject().profile) : null;
   let existingPatient: AbhaFlowView["existingPatient"] = null;
   if (profile?.abhaNumber || profile?.abhaAddress) {
     const link = await AbdmPatientLink.findOne(profile.abhaNumber ? { abhaNumber: profile.abhaNumber } : { abhaAddress: profile.abhaAddress }).select("patient").lean();
