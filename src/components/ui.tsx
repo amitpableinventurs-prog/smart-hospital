@@ -35,6 +35,7 @@ export function Button({
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean }) {
   return (
     <button
+      data-ui="button"
       {...props}
       disabled={disabled || loading}
       className={cx(
@@ -54,7 +55,7 @@ export function Button({
 
 export function PageHeader({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="page-header mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-[1.65rem]">{title}</h1>
         {description && <p className="mt-1 max-w-3xl text-sm text-slate-500">{description}</p>}
@@ -64,8 +65,9 @@ export function PageHeader({ title, description, actions }: { title: string; des
   );
 }
 
-export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx("rounded-2xl border border-slate-200/80 bg-white shadow-card print:shadow-none", className)}>{children}</div>;
+/** `ui` tags the box for the print styles (globals.css): "card", or "stat" for a summary figure. */
+export function Card({ className, children, ui = "card" }: { className?: string; children: ReactNode; ui?: "card" | "stat" }) {
+  return <div data-ui={ui} className={cx("rounded-2xl border border-slate-200/80 bg-white shadow-card print:shadow-none", className)}>{children}</div>;
 }
 
 export function CardHeader({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
@@ -89,7 +91,7 @@ export function StatCard({ label, value, hint, icon, tone = "brand" }: { label: 
   };
   const glows = { brand: "bg-brand-400/15", amber: "bg-amber-400/15", red: "bg-red-400/15", slate: "bg-slate-400/15" };
   return (
-    <Card className="relative overflow-hidden p-5">
+    <Card ui="stat" className="relative overflow-hidden p-5">
       <div className={cx("pointer-events-none absolute -right-8 -top-10 size-32 rounded-full blur-2xl print:hidden", glows[tone])} aria-hidden />
       <div className="relative flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -114,7 +116,7 @@ const badgeTones: Record<string, string> = {
 
 export function Badge({ tone = "slate", children }: { tone?: keyof typeof badgeTones; children: ReactNode }) {
   return (
-    <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap [&:has(>svg)>.badge-dot]:hidden", badgeTones[tone])}>
+    <span data-ui="badge" className={cx("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap [&:has(>svg)>.badge-dot]:hidden", badgeTones[tone])}>
       <span className="badge-dot size-1.5 shrink-0 rounded-full bg-current opacity-70 print:hidden" aria-hidden />
       {children}
     </span>
@@ -173,7 +175,7 @@ export function Spinner({ label = "Loading…" }: { label?: string }) {
 export function EmptyState({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-      <div className="rounded-2xl bg-linear-to-br from-brand-50 to-slate-100 p-4 ring-1 ring-inset ring-slate-200/70">
+      <div data-ui="empty-icon" className="rounded-2xl bg-linear-to-br from-brand-50 to-slate-100 p-4 ring-1 ring-inset ring-slate-200/70">
         <Inbox className="size-6 text-brand-500" aria-hidden />
       </div>
       <p className="mt-3 text-sm font-medium text-slate-900">{title}</p>

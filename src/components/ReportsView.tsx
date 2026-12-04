@@ -8,6 +8,7 @@ import { downloadCsv } from "@/lib/csv";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { REPORT_TABS, type ReportKey } from "@/lib/report-tabs";
 import { useApiQuery } from "@/lib/useApi";
+import { PrintInfo } from "./print/PrintKit";
 import { Badge, Button, Card, EmptyState, ErrorState, Kbd, PageHeader, Spinner, StatCard, cx, inputClass, statusTone, useDebounced, useHotkeys } from "./ui";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -48,7 +49,7 @@ export function ReportsView({ initialTab }: { initialTab: ReportKey }) {
 function Toolbar({ title, children, onCsv }: { title: string; children?: ReactNode; onCsv?: () => void }) {
   return (
     <>
-      <h2 className="mb-3 hidden text-lg font-bold print:block">{title}</h2>
+      <PrintInfo title={title.split(" — ")[0]} subtitle={title.split(" — ")[1]} />
       <div className="mb-4 flex flex-wrap items-end gap-3 print:hidden">
         {children}
         <div className="ml-auto flex gap-2">

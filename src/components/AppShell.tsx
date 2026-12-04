@@ -1,13 +1,15 @@
 "use client";
 
-import { Activity, BadgeCheck, Building2, CalendarDays, ChevronDown, CreditCard, Crown, FileHeart, Gem, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Megaphone, Menu, ReceiptIndianRupee, ShieldCheck, UserCog, X } from "lucide-react";
+import { Activity, BadgeCheck, Building2, CalendarDays, ChevronDown, CreditCard, Crown, FileHeart, Gem, KeyRound, LayoutDashboard, LogOut, Megaphone, Menu, ReceiptIndianRupee, ShieldCheck, UserCog, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "@/lib/client";
 import type { LicenceView } from "@/lib/licence-protocol";
 import { MODULE_MAP, moduleHref, moduleSections, type ModuleKey, type Role } from "@/lib/modules";
+import { AssistantPanel } from "./assistant/AssistantPanel";
 import { BrandMark } from "./BrandTheme";
+import { PrintFrame, PrintProvider, type Letterhead } from "./print/PrintKit";
 import { ModuleIcon } from "./ModuleIcon";
 import { ToastProvider, cx } from "./ui";
 
@@ -37,9 +39,9 @@ export interface ShellDeployment {
   brand?: LicenceView["brand"];
 }
 
-type Popover = "drawer" | "modules" | "account";
+type Popover = "drawer" | "account";
 
-export function AppShell({ user, deployment, children }: { user: ShellUser; deployment?: ShellDeployment; children: ReactNode }) {
+export function AppShell({ user, deployment, letterhead, children }: { user: ShellUser; deployment?: ShellDeployment; letterhead: Letterhead; children: ReactNode }) {
   const pathname = usePathname();
   const tabParam = useSearchParams().get("tab");
   const router = useRouter();
@@ -153,6 +155,7 @@ export function AppShell({ user, deployment, children }: { user: ShellUser; depl
 
   return (
     <ToastProvider>
+      <PrintProvider letterhead={letterhead} userName={user.name}>
       <div className="app-backdrop min-h-screen">
         <aside className={cx("fixed inset-y-0 left-0 z-30 hidden w-68 overflow-hidden border-r border-white/5 lg:block print:!hidden", sidebarBg)}>{nav}</aside>
 
@@ -169,10 +172,9 @@ export function AppShell({ user, deployment, children }: { user: ShellUser; depl
         )}
 
         <div className="lg:pl-68 print:!pl-0">
-          {/* ---------- Sticky top bar ---------- */}
-          <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl backdrop-saturate-150 print:hidden">
-            {/* Row 1: date, role and account */}
-            <div className="flex h-14 items-center gap-3 border-b border-slate-100 px-4 sm:px-6 lg:px-8">
+          {/* ---------- Top bar: date, role and account (modules are in the side menu) ---------- */}
+          <header className="border-b border-slate-200/70 bg-white/80 backdrop-blur-xl backdrop-saturate-150 print:hidden">
+            <div className="flex h-14 items-center gap-3 px-4 sm:px-6 lg:px-8">
               <button onClick={() => toggle("drawer")} className="-ml-1 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden" aria-label="Open menu">
                 <Menu className="size-5" />
               </button>
@@ -227,126 +229,19 @@ export function AppShell({ user, deployment, children }: { user: ShellUser; depl
                 )}
               </div>
             </div>
-
-            {/* Row 2: module strip */}
-            <div className="relative">
-              <div className="flex h-12 items-center gap-2 px-4 sm:px-6 lg:px-8">
-                {modules.length > 0 && (
-                  <>
-                    <button
-                      onClick={() => toggle("modules")}
-                      aria-expanded={openMenu === "modules"}
-                      className={cx(
-                        "flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors",
-                        openMenu === "modules" ? "bg-brand-600 text-white shadow-sm" : "bg-slate-100 text-slate-700 hover:bg-slate-200/80"
-                      )}
-                    >
-                      <LayoutGrid className="size-4" aria-hidden />
-                      <span className="hidden sm:inline">{isSuper ? "All modules" : "My modules"}</span>
-                      <ChevronDown className={cx("size-3.5 transition-transform", openMenu === "modules" && "rotate-180")} aria-hidden />
-                    </button>
-                    <span className="h-5 w-px shrink-0 bg-slate-200" aria-hidden />
-                  </>
-                )}
-                <nav className="min-w-0 flex-1" aria-label="Modules">
-                  {modules.length === 0 ? (
-                    <p className="text-xs text-slate-500">No modules allocated yet. Ask the super admin for access.</p>
-                  ) : (
-                    <ScrollRow>
-                      {modules.map((item) => {
-                        const active = isActive(item);
-                        return (
-                          <Link
-                            key={item.href}
-                            href={item.href}
-                            data-active={active || undefined}
-                            aria-current={active ? "page" : undefined}
-                            className={cx("relative flex h-12 shrink-0 items-center gap-2 whitespace-nowrap px-3 text-sm transition-colors", active ? "font-medium text-brand-700" : "text-slate-600 hover:text-slate-900")}
-                          >
-                            <span className={cx("grid size-6 place-items-center rounded-md transition-colors", active ? "bg-brand-600 text-white shadow-sm shadow-brand-600/30 [&_svg]:size-3.5" : "text-slate-400 [&_svg]:size-4")}>{item.icon}</span>
-                            {item.label}
-                            {active && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-linear-to-r from-brand-400 to-brand-600" aria-hidden />}
-                          </Link>
-                        );
-                      })}
-                    </ScrollRow>
-                  )}
-                </nav>
-              </div>
-
-              {openMenu === "modules" && (
-                <>
-                  <div className="fixed inset-0 top-[6.5rem] z-40 animate-fade-in bg-slate-950/20 backdrop-blur-[2px] lg:left-68" onClick={() => setOpen(null)} aria-hidden />
-                  <div className="absolute inset-x-0 top-full z-50 px-4 pt-2 sm:px-6 lg:px-8">
-                    <div className="animate-pop-in rounded-2xl bg-white p-3 shadow-pop ring-1 ring-slate-900/5">
-                      <p className="px-2 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">{isSuper ? "All modules" : "My modules"}</p>
-                      <ul className="grid max-h-[70vh] gap-1 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                        {modules.map((item, i) => {
-                          const m = MODULE_MAP[user.modules[i]];
-                          const active = isActive(item);
-                          return (
-                            <li key={item.href}>
-                              <Link href={item.href} className={cx("flex items-start gap-3 rounded-xl p-2.5 transition-colors", active ? "bg-brand-50 ring-1 ring-inset ring-brand-100" : "hover:bg-slate-50")}>
-                                <span className={cx("grid size-9 shrink-0 place-items-center rounded-lg bg-linear-to-br text-white shadow-md", TILES[i % TILES.length])}>
-                                  <ModuleIcon name={m.icon} className="size-4" />
-                                </span>
-                                <span className="min-w-0">
-                                  <span className={cx("block truncate text-sm font-medium", active ? "text-brand-700" : "text-slate-900")}>{m.label}</span>
-                                  <span className="line-clamp-1 text-xs text-slate-500">{m.description}</span>
-                                </span>
-                              </Link>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
           </header>
 
-          <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8 print:max-w-none print:p-0">{children}</main>
+          <PrintFrame className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8 print:max-w-none print:p-0">{children}</PrintFrame>
         </div>
+        <AssistantPanel modules={user.modules} />
       </div>
+      </PrintProvider>
     </ToastProvider>
   );
 }
 
-const TILES = [
-  "from-brand-400 to-brand-600 shadow-brand-600/25",
-  "from-violet-400 to-indigo-600 shadow-indigo-600/25",
-  "from-emerald-400 to-teal-600 shadow-teal-600/25",
-  "from-amber-400 to-orange-500 shadow-orange-500/25",
-  "from-rose-400 to-pink-600 shadow-pink-600/25",
-  "from-sky-400 to-blue-600 shadow-blue-600/25",
-];
-
 const noopSubscribe = () => () => {};
 const todayLabel = () => new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-
-/** A single row that scrolls sideways when it overflows, bringing the active link into view on navigation. */
-function ScrollRow({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const pathname = usePathname();
-  // Only on navigation, so a row the user scrolled by hand is left alone.
-  useEffect(() => {
-    const row = ref.current;
-    const active = row?.querySelector<HTMLElement>("[data-active]");
-    if (!row || !active) return;
-    const { left, right } = active.getBoundingClientRect();
-    const box = row.getBoundingClientRect();
-    if (left < box.left || right > box.right - 32) row.scrollLeft += left - box.left - (box.width - active.offsetWidth) / 2;
-  }, [pathname]);
-  return (
-    <div className="relative">
-      <div ref={ref} className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {children}
-      </div>
-      <span className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-white/95 to-transparent" aria-hidden />
-    </div>
-  );
-}
 
 function Avatar({ initials, super: isSuper }: { initials: string; super?: boolean }) {
   return (

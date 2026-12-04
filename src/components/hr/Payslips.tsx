@@ -26,7 +26,7 @@ export function Payslips({ id, staff }: { id: string; staff?: string | null }) {
   if (!run) return <Spinner label="Loading…" />;
   return (
     <>
-      <style>{"@media print { .payslip { page-break-after: always; box-shadow: none !important; border: 0 !important } }"}</style>
+      <style>{"@media print { .payslip { break-inside: avoid; box-shadow: none !important; border: 0 !important } .payslip:not(:last-of-type) { break-after: page } }"}</style>
       <div className="mx-auto mb-4 flex max-w-3xl flex-wrap items-center justify-between gap-3 print:hidden">
         <Link href={`/hr/payroll/${run.id}`} className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"><ArrowLeft className="size-4" /> Back to payroll</Link>
         <div className="flex items-center gap-3">

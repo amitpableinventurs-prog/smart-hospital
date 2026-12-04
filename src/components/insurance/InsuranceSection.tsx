@@ -9,6 +9,7 @@ import { downloadCsv } from "@/lib/csv";
 import { formatDate, formatMoney } from "@/lib/format";
 import { useApiQuery } from "@/lib/useApi";
 import { TableCard } from "../TableCard";
+import { PrintInfo, periodLabel } from "../print/PrintKit";
 import { Badge, Button, Card, EmptyState, ErrorState, Kbd, Pagination, Spinner, StatCard, cx, inputClass, statusTone, useDebounced, useHotkeys } from "../ui";
 
 /** Bespoke insurance tabs: pre-auth and claim worklists, and reports. */
@@ -239,6 +240,7 @@ function InsuranceReports() {
   }
   return (
     <div className="space-y-4">
+      <PrintInfo title="Insurance Claims Report" subtitle={periodLabel(from, to)} />
       <div className="flex flex-wrap items-end gap-3 print:hidden">
         <label className="text-xs font-medium text-slate-600">From<input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className={cx(inputClass, "mt-1")} /></label>
         <label className="text-xs font-medium text-slate-600">To<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className={cx(inputClass, "mt-1")} /></label>
