@@ -32,6 +32,7 @@ function normalize(d: Record<string, unknown> | null): BillPrintSettings {
     logo: oneOf(keys(LOGO_MODES), d.logo, D.logo),
     customLogo,
     logoSize: oneOf(keys(LOGO_SIZES), d.logoSize, D.logoSize),
+    hospitalName: str("hospitalName"),
     headerNote: str("headerNote"),
     terms: str("terms"),
     footer: str("footer"),
@@ -80,6 +81,7 @@ export async function savePrintSettings(body: Record<string, unknown>, user: Ses
     logo,
     customLogo,
     logoSize,
+    hospitalName: text("hospitalName", 120),
     headerNote: text("headerNote", 120),
     terms: text("terms", 800),
     footer: text("footer", 200),
@@ -90,7 +92,9 @@ export async function savePrintSettings(body: Record<string, unknown>, user: Ses
   };
   if (Object.keys(errors).length) throw new ApiError(422, "Please correct the highlighted fields", errors);
 
-  await BillPrintSettingsModel.updateOne({ _id: "bill" }, { $set: { ...settings, updatedByName: user.name } }, { upsert: true });
+  // strict: false: every field is validated above, and a model cached by a running dev server from
+  // before a field was added must not silently drop it (the save would look fine but not stick).
+  await BillPrintSettingsModel.updateOne({ _id: "bill" }, { $set: { ...settings, updatedByName: user.name } }, { upsert: true, strict: false });
   await logActivity({ req, user, action: "update", module: "billing", resource: "print_settings", summary: `Updated bill print template (${BILL_TEMPLATES.find((t) => t.key === template)?.label}, ${LOGO_MODES.find((l) => l.key === logo)?.label.toLowerCase()})` });
   return getPrintSettings();
 }

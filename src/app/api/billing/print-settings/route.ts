@@ -10,7 +10,7 @@ export const GET = handle(async () => {
   return ok(await getPrintSettings());
 });
 
-/** { template, accent, logo, customLogo?, logoSize, headerNote, terms, footer, signatureLabel, showReceipts, showStamp, paper } */
+/** { template, accent, logo, customLogo?, logoSize, hospitalName, headerNote, terms, footer, signatureLabel, showReceipts, showStamp, paper } */
 export const PUT = handle(async (req) => {
   const user = await requireUser({ module: "billing" });
   const body = await readJson(req);

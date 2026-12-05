@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, CircleCheck, Inbox, LoaderCircle, TriangleAlert, X } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Paged } from "@/lib/client";
 
 /** Copy of `obj` without `key` (e.g. to clear one field error). */
@@ -95,11 +95,12 @@ export function StatCard({ label, value, hint, icon, tone = "brand" }: { label: 
       <div className={cx("pointer-events-none absolute -right-8 -top-10 size-32 rounded-full blur-2xl print:hidden", glows[tone])} aria-hidden />
       <div className="relative flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-sm font-medium text-slate-500">{label}</p>
-          <p className="mt-2 text-3xl font-semibold tabular-nums tracking-tight text-slate-900">{value}</p>
-          {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+          <p className="truncate text-xs font-medium text-slate-500">{label}</p>
+          {/* Sized for amounts like ₹26,80,000.00 to fit beside the icon in a quarter-width card. */}
+          <p className="mt-1.5 break-words text-xl font-semibold tabular-nums tracking-tight text-slate-900">{value}</p>
+          {hint && <p className="mt-1 text-[11px] leading-snug text-slate-500">{hint}</p>}
         </div>
-        {icon && <div className={cx("rounded-xl bg-linear-to-br p-2.5 text-white shadow-lg [&_svg]:text-white", tones[tone])}>{icon}</div>}
+        {icon && <div className={cx("shrink-0 rounded-xl bg-linear-to-br p-2 text-white shadow-lg [&_svg]:size-4 [&_svg]:text-white", tones[tone])}>{icon}</div>}
       </div>
     </Card>
   );
@@ -155,6 +156,18 @@ export function Field({ label, htmlFor, required, error, hint, className, childr
       ) : null}
     </div>
   );
+}
+
+/** After a failed save: scroll to and focus the first field marked invalid (inside `root`, default the page). */
+export function focusFirstInvalid(root?: HTMLElement | null) {
+  requestAnimationFrame(() => {
+    // An input marked invalid, or the message a <Field> shows under its control.
+    const hit = (root ?? document).querySelector<HTMLElement>('[aria-invalid="true"], p[id$="-error"]');
+    if (!hit) return;
+    const el = hit.tagName === "P" ? (document.getElementById(hit.id.slice(0, -"-error".length)) ?? hit) : hit;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.focus({ preventScroll: true });
+  });
 }
 
 export function errorRing(error?: string) {
@@ -244,6 +257,7 @@ export function Modal({ open, onClose, title, description, children, footer, siz
   useEffect(() => {
     closeRef.current = onClose;
   });
+  useHotkeyLayer(open);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
@@ -367,28 +381,139 @@ function isTyping(target: EventTarget | null) {
   return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
 }
 
+type Bindings = Record<string, (e: KeyboardEvent) => void>;
+type Scope = { seq: number; ref: { current: Bindings } };
+
+/**
+ * One keydown listener for the whole app. Screens register their keys with useHotkeys; the most
+ * recently enabled screen wins, and an open Modal hides the screens behind it (useHotkeyLayer).
+ * Keys no screen handles fall back to defaults that work everywhere (see fallbackHotkey).
+ */
+const hotkeys = { seq: 0, scopes: new Set<Scope>(), layers: [] as number[], installed: false };
+
+function onHotkey(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.isComposing) return;
+  const combo = comboOf(e);
+  const barrier = hotkeys.layers.length ? Math.max(...hotkeys.layers) : -1;
+  const scopes = [...hotkeys.scopes].filter((s) => s.seq > barrier).sort((a, b) => b.seq - a.seq);
+  for (const scope of scopes) {
+    const fn = scope.ref.current[combo];
+    if (!fn) continue;
+    if (combo.length === 1 && isTyping(e.target)) return;
+    e.preventDefault();
+    if (!e.repeat) fn(e);
+    return;
+  }
+  fallbackHotkey(e, combo);
+}
+
+function installHotkeys() {
+  if (hotkeys.installed || typeof window === "undefined") return;
+  hotkeys.installed = true;
+  window.addEventListener("keydown", onHotkey);
+}
+
+/** Label of a combo as shown in a <Kbd> hint: "ctrl+s" -> "Ctrl+S", "F2" -> "F2". */
+function comboLabel(combo: string) {
+  return combo.split("+").map((p) => (p.length === 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1))).join("+");
+}
+
+const visible = (el: Element) => (el as HTMLElement).offsetParent !== null || (el as HTMLElement).getClientRects().length > 0;
+
+/** The open dialog on top, else the page. */
+function hotkeyRoot(): HTMLElement {
+  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')].filter(visible);
+  return dialogs[dialogs.length - 1] ?? document.body;
+}
+
+/** Shortcuts every screen gets without wiring anything up. */
+function fallbackHotkey(e: KeyboardEvent, combo: string) {
+  const isFn = /^F\d{1,2}$/.test(combo);
+  const isSave = combo === "ctrl+s" || combo === "F10";
+  if (!isFn && !isSave && combo !== "ctrl+p") return;
+  if (combo === "F5" || combo === "F11" || combo === "F12") return; // leave reload, full screen and dev tools alone
+  if (combo === "ctrl+p") return; // the browser's print is the right default
+
+  if (combo === "F1") {
+    e.preventDefault();
+    if (!e.repeat) window.dispatchEvent(new Event("hotkeys:help"));
+    return;
+  }
+  e.preventDefault(); // F3 (find), F7 (caret browsing), F10 (menu bar) and Ctrl+S (save page) would otherwise do browser things
+  if (e.repeat) return;
+  const root = hotkeyRoot();
+
+  // 1. A button or link that shows this key as a hint, e.g. "New patient <Kbd>F2</Kbd>".
+  const label = comboLabel(combo);
+  const hinted = [...root.querySelectorAll("kbd")].find((k) => k.textContent?.trim() === label && visible(k))?.closest<HTMLElement>("button,a");
+  if (hinted) {
+    if (!(hinted as HTMLButtonElement).disabled) hinted.click();
+    return;
+  }
+
+  // 2. F3: the search box.
+  if (combo === "F3") {
+    const search = [...root.querySelectorAll<HTMLInputElement>('input[type="search"],input[aria-label^="Search" i],input[placeholder^="Search" i]')].find(visible);
+    search?.focus();
+    search?.select();
+    return;
+  }
+
+  // 3. Ctrl+S / F10: submit the form being typed in, or the only form on the screen.
+  if (isSave) {
+    const active = document.activeElement as HTMLElement | null;
+    let form = root.tagName === "FORM" ? (root as HTMLFormElement) : active && root.contains(active) ? active.closest("form") : null;
+    if (!form) {
+      const forms = [...root.querySelectorAll("form")].filter(visible);
+      if (forms.length === 1) form = forms[0];
+    }
+    // A disabled submit button means it is already saving (or cannot be saved yet).
+    if (form && !form.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled) form.requestSubmit();
+  }
+}
+
 /**
  * Marg-style hotkeys, e.g. { F2: newBill, "ctrl+s": save, F10: save }.
  * Function keys and ctrl/alt combos work while typing; plain characters do not.
+ * Without a binding, F1 shows the shortcut list, F2 etc. press the button showing that key,
+ * F3 focuses the search box and Ctrl+S / F10 submit the form.
  */
-export function useHotkeys(bindings: Record<string, (e: KeyboardEvent) => void>, enabled = true) {
+export function useHotkeys(bindings: Bindings, enabled = true) {
   const ref = useRef(bindings);
   useEffect(() => {
     ref.current = bindings;
   });
   useEffect(() => {
     if (!enabled) return;
-    const onKey = (e: KeyboardEvent) => {
-      const combo = comboOf(e);
-      const fn = ref.current[combo];
-      if (!fn) return;
-      if (combo.length === 1 && isTyping(e.target)) return;
-      e.preventDefault();
-      fn(e);
+    installHotkeys();
+    const scope: Scope = { seq: ++hotkeys.seq, ref };
+    hotkeys.scopes.add(scope);
+    return () => {
+      hotkeys.scopes.delete(scope);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, [enabled]);
+}
+
+/**
+ * Marks a modal layer: while open, keys registered by the screens behind it are ignored.
+ * A layout effect runs before the (passive) useHotkeys effects of the modal's own content,
+ * so the content registers above the layer.
+ */
+export function useHotkeyLayer(open: boolean) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    installHotkeys();
+    const seq = ++hotkeys.seq;
+    hotkeys.layers.push(seq);
+    return () => {
+      hotkeys.layers = hotkeys.layers.filter((l) => l !== seq);
+    };
+  }, [open]);
+}
+
+/** Installs the app-wide defaults (F1, F2 hints, F3, Ctrl+S / F10) on screens that register no keys. */
+export function useGlobalHotkeys() {
+  useEffect(installHotkeys, []);
 }
 
 export function Kbd({ children, className }: { children: ReactNode; className?: string }) {

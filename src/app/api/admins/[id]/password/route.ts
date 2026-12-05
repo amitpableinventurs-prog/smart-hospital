@@ -3,6 +3,7 @@ import { ApiError, handle, ok, readJson } from "@/lib/api";
 import { logActivity } from "@/lib/audit";
 import { connectDB } from "@/lib/db";
 import { requireUser } from "@/lib/session";
+import { loginDetailsMail, sendMail, signInUrl } from "@/lib/mail";
 import { isObjectId, validatePassword } from "@/lib/validation";
 import { User } from "@/models/User";
 
@@ -30,5 +31,6 @@ export const POST = handle<Ctx>(async (req, { params }) => {
     req, user: me, action: "admin_password_reset", module: "system", resource: "admins",
     entityId: id, entityLabel: `${user.name} <${user.email}>`, summary: `Reset password for admin ${user.name}`,
   });
-  return ok({ reset: true });
+  const mail = body.sendEmail === false ? { sent: false as const, reason: "Not requested" } : await sendMail(loginDetailsMail({ kind: "reset", name: user.name, email: user.email, password: String(body.password), signInUrl: signInUrl(req) }));
+  return ok({ reset: true, emailed: mail.sent, emailNote: mail.sent ? null : mail.reason });
 });

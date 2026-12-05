@@ -6,6 +6,7 @@ import { connectDB } from "@/lib/db";
 import { isModuleKey, type ModuleKey } from "@/lib/modules";
 import { assertSeatAvailable } from "@/lib/licence";
 import { requireUser } from "@/lib/session";
+import { loginDetailsMail, sendMail, signInUrl } from "@/lib/mail";
 import { isValidEmail, validatePassword } from "@/lib/validation";
 import { ActivityLog } from "@/models/ActivityLog";
 import { User } from "@/models/User";
@@ -88,5 +89,7 @@ export const POST = handle(async (req) => {
     entityId: String(user._id), entityLabel: `${user.name} <${email}>`,
     summary: `Created admin ${user.name} with access to: ${moduleLabels(modules)}`,
   });
-  return ok(serializeAdmin(user.toObject()), { status: 201 });
+  // The sign-in details go to the new admin by email (when SMTP is set up); the account exists either way.
+  const mail = body.sendEmail === false ? { sent: false as const, reason: "Not requested" } : await sendMail(loginDetailsMail({ kind: "created", name: user.name, email, password: String(body.password), signInUrl: signInUrl(req) }));
+  return ok({ ...serializeAdmin(user.toObject()), emailed: mail.sent, emailNote: mail.sent ? null : mail.reason }, { status: 201 });
 });

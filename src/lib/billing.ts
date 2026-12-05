@@ -4,7 +4,7 @@ import { ApiError, escapeRegex, pagination, parsePaging } from "./api";
 import { logActivity } from "./audit";
 import { hospitalBill, payerSplit, r2 } from "./billing-math";
 import { approvedPreauthPayer, linkPreauthBill, raiseClaimForBill } from "./insurance-claims";
-import { BILL_PAYMENT_MODES, BILL_TYPES, DOCTOR_FEE_TYPES, GST_RATES, PAYER_TYPES, RATE_PLANS, SERVICE_CATEGORIES } from "./modules";
+import { BILL_PAYMENT_MODES, BILL_TYPES, DEPARTMENTS, DOCTOR_FEE_TYPES, GST_RATES, PAYER_TYPES, RATE_PLANS, SERVICE_CATEGORIES } from "./modules";
 import type { SessionUser } from "./session";
 import { isObjectId } from "./validation";
 import { nextCode } from "@/models/Counter";
@@ -62,6 +62,10 @@ function text(v: unknown, max: number) {
 function fail(errors: Record<string, string>, message = "Please correct the highlighted fields"): never {
   throw new ApiError(422, message, errors);
 }
+
+/** Any discount (bill or line) needs a reason of at least this many characters. */
+const REASON_MIN = 3;
+const REASON_ERROR = `Enter the reason for the discount (at least ${REASON_MIN} characters)`;
 
 const sameId = (a: unknown, b: unknown) => !!a && !!b && String(a) === String(b);
 
@@ -254,6 +258,22 @@ export async function catalog(url: URL) {
 /* ======================= patient context ======================= */
 
 /** Departmental bills (lab, pharmacy) that the patient still owes. */
+/**
+ * Departments for the bill form's drop-down: the standard list plus every department the
+ * hospital actually uses (OPD visits, doctors' specialisations, earlier bills), so it grows with the data.
+ */
+export async function billDepartments() {
+  const [visits, doctors, bills] = await Promise.all([
+    Visits().distinct("department").catch(() => []),
+    Doctors().distinct("specialization").catch(() => []),
+    Bill.distinct("department").catch(() => []),
+  ]);
+  const used = [...visits, ...doctors, ...bills].filter((d): d is string => typeof d === "string" && d.trim() !== "").map((d) => d.trim());
+  const all = new Map<string, string>();
+  for (const d of [...DEPARTMENTS, ...used]) if (d !== "Other" && !all.has(d.toLowerCase())) all.set(d.toLowerCase(), d);
+  return [...[...all.values()].sort((a, b) => a.localeCompare(b)), "Other"];
+}
+
 async function departmentDues(patientId: Types.ObjectId) {
   const [lab, sales] = await Promise.all([
     LabOrder.find({ patient: patientId, paymentStatus: { $in: ["Unpaid", "Partially Paid"] } }).select("code orderDate netAmount paidAmount").sort({ orderDate: 1 }).lean(),
@@ -606,9 +626,10 @@ export async function createBill(body: Record<string, unknown>, user: SessionUse
   const lines = await buildLines(body.lines, { ratePlan, billType, admissionDate: admission?.admissionDate as Date | undefined }, user);
 
   const billDiscount = r2(num(body.discount, 0));
-  if (!(billDiscount >= 0)) fail({ discount: "Enter a valid discount" });
+  if (!(billDiscount >= 0)) fail({ discount: "Enter a valid discount (₹0 or more)" });
+  if (billDiscount > 0 && lines.length === 0) fail({ discount: "Add the charges before giving a bill discount" });
   const discountReason = text(body.discountReason, 300);
-  if ((billDiscount > 0 || lines.some((l) => Number(l.discountPct) > 0)) && discountReason.length < 3) fail({ discountReason: "Enter the reason for the discount" });
+  if ((billDiscount > 0 || lines.some((l) => Number(l.discountPct) > 0)) && discountReason.length < REASON_MIN) fail({ discountReason: REASON_ERROR });
 
   const now = new Date();
   const bill = new Bill({
@@ -765,11 +786,13 @@ export async function updateBill(id: string, body: Record<string, unknown>, user
     }
     if ("discount" in body) {
       const discount = r2(num(body.discount, 0));
-      if (!(discount >= 0)) fail({ discount: "Enter a valid discount" });
-      const reason = text(body.discountReason, 300);
-      if (discount > 0 && reason.length < 3) fail({ discountReason: "Enter the reason for the discount" });
+      if (!(discount >= 0)) fail({ discount: "Enter a valid discount (₹0 or more)" });
+      // Without a reason in the request, the bill's existing reason still counts.
+      const reason = "discountReason" in body ? text(body.discountReason, 300) : (bill.discountReason ?? "");
+      if (discount > 0 && reason.length < REASON_MIN) fail({ discountReason: REASON_ERROR });
       bill.billDiscount = discount;
-      bill.discountReason = discount > 0 ? reason : bill.discountReason;
+      // Kept while line discounts remain; recompute() drops it once there is no discount at all.
+      if (reason.length >= REASON_MIN) bill.discountReason = reason;
       bill.discountApprovedBy = text(body.discountApprovedBy, 80) || undefined;
       recompute(bill);
       if (bill.billDiscount < discount) fail({ discount: `Discount cannot exceed ${money(bill.billDiscount + bill.taxableAmount)}` });
@@ -805,8 +828,8 @@ export async function billAction(id: string, body: Record<string, unknown>, user
       const lines = await buildLines(body.lines, { ratePlan: bill.ratePlan, billType: bill.billType, admissionDate: bill.admissionDate, dischargeDate: bill.dischargeDate }, user);
       if (!lines.length) fail({ lines: "Add at least one charge" });
       if (live(bill).length + lines.length > MAX_LINES) fail({ lines: `At most ${MAX_LINES} charges per bill` });
-      if (lines.some((l) => Number(l.discountPct) > 0) && !bill.discountReason && text(body.discountReason, 300).length < 3) fail({ discountReason: "Enter the reason for the discount" });
-      if (text(body.discountReason, 300)) bill.discountReason = text(body.discountReason, 300);
+      if (lines.some((l) => Number(l.discountPct) > 0) && !bill.discountReason && text(body.discountReason, 300).length < REASON_MIN) fail({ discountReason: REASON_ERROR });
+      if (text(body.discountReason, 300).length >= REASON_MIN) bill.discountReason = text(body.discountReason, 300);
       for (const l of lines) bill.lines.push(l);
       recompute(bill);
       summary = `Added ${lines.length} charge(s) to ${bill.code}: ${lines.map((l) => `${l.name} × ${l.qty}`).join(", ").slice(0, 400)}; net now ${money(bill.netAmount)}`;
@@ -835,8 +858,8 @@ export async function billAction(id: string, body: Record<string, unknown>, user
       if (body.discountPct !== undefined) {
         const pct = r2(num(body.discountPct, 0));
         if (!(pct >= 0 && pct <= 100)) fail({ discountPct: "Discount must be 0–100%" });
-        if (pct > 0 && !bill.discountReason && text(body.discountReason, 300).length < 3) fail({ discountReason: "Enter the reason for the discount" });
-        if (text(body.discountReason, 300)) bill.discountReason = text(body.discountReason, 300);
+        if (pct > 0 && !bill.discountReason && text(body.discountReason, 300).length < REASON_MIN) fail({ discountReason: REASON_ERROR });
+        if (text(body.discountReason, 300).length >= REASON_MIN) bill.discountReason = text(body.discountReason, 300);
         parts.push(`discount ${line.discountPct ?? 0}% → ${pct}%`);
         line.discountPct = pct;
       }

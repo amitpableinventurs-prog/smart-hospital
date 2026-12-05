@@ -653,7 +653,7 @@ export async function workflows(ctx) {
     if (r.data?.available ?? r.data?.enabled ?? r.data?.configured) {
       const t = Date.now();
       r = await sa.post("/api/ai", { prompt: "Reply with exactly the word OK." });
-      check(r.ok && /ok/i.test(JSON.stringify(r.data)), "Gemini answers a trivial prompt", r.ok ? `${Date.now() - t} ms` : `${r.status} ${r.error}`);
+      check(r.ok && /ok/i.test(JSON.stringify(r.data)), "AI answers a trivial prompt", r.ok ? `${Date.now() - t} ms` : `${r.status} ${r.error}`);
     }
     r = await sa.get("/api/assistant");
     check(r.ok, "assistant status", r.error);

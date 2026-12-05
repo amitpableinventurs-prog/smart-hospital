@@ -1,5 +1,6 @@
 import "server-only";
-import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
+import { Schema, type InferSchemaType, type Model } from "mongoose";
+import { defineModel } from "./define";
 import { modelName } from "./records";
 
 /**
@@ -133,6 +134,8 @@ const FlowSchema = new Schema(
     /** ABHA user token (X-token) for profile / card calls; short-lived. */
     userToken: { type: String, select: false },
     userTokenExpiresAt: Date,
+    /** When the last OTP was sent; it is valid for about 10 minutes. */
+    otpSentAt: Date,
     mobile: String,
     profile: ProfileSchema,
     accounts: [{ _id: false, abhaNumber: String, abhaAddress: String, name: String }],
@@ -330,7 +333,7 @@ MessageSchema.index({ requestId: 1 }, { unique: true, partialFilterExpression: {
 MessageSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 180 });
 
 function model<S extends Schema>(name: string, schema: S): Model<InferSchemaType<S>> {
-  return (mongoose.models[name] ?? mongoose.model(name, schema)) as unknown as Model<InferSchemaType<S>>;
+  return defineModel(name, schema) as unknown as Model<InferSchemaType<S>>;
 }
 
 export const AbdmConfig = model("AbdmConfig", ConfigSchema);

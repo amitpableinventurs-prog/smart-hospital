@@ -4,7 +4,7 @@ import { RefreshCw, Search } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { GatewaySettingsCard, type GatewaySettings } from "@/components/payments/GatewaySettings";
-import { GatewayBadge, TXN_STATUS_LABEL, type GatewayTxn } from "@/components/payments/Razorpay";
+import { GatewayBadge, TXN_STATUS_LABEL, providerLabel, type GatewayTxn } from "@/components/payments/Razorpay";
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, ErrorState, PageHeader, Pagination, Spinner, cx, inputClass, statusTone, useDebounced, useToast } from "@/components/ui";
 import { api, qs } from "@/lib/client";
 import { formatDateTime, formatMoney } from "@/lib/format";
@@ -13,6 +13,7 @@ import { useApiQuery } from "@/lib/useApi";
 
 interface Overview {
   hospital: GatewaySettings;
+  hospitalCashfree: GatewaySettings;
   admins: { id: string; name: string; email: string; modules: string[]; active: boolean; gateway: GatewaySettings }[];
   unapplied: number;
   collected30d: { account: string; amount: number; count: number }[];
@@ -32,20 +33,24 @@ export default function PaymentGatewayPage() {
 
   return (
     <>
-      <PageHeader title="Payment Gateway" description="Razorpay accounts for online collections. Each admin can collect into their own account; others use the hospital account when it is shared." />
+      <PageHeader title="Payment Gateway" description="Razorpay or Cashfree accounts for online collections. Each admin can collect into their own account; others use the hospital account when it is shared. One gateway is on per account holder at a time." />
       {o && o.unapplied > 0 && (
-        <div className="mb-5"><Alert tone="amber">{o.unapplied} online payment{o.unapplied === 1 ? " was" : "s were"} received on Razorpay but could not be recorded on the bill. Filter by “Needs attention” below, then check again or record them by hand.</Alert></div>
+        <div className="mb-5"><Alert tone="amber">{o.unapplied} online payment{o.unapplied === 1 ? " was" : "s were"} received on the gateway but could not be recorded on the bill. Filter by “Needs attention” below, then check again or record them by hand.</Alert></div>
       )}
       <div className="grid items-start gap-6 xl:grid-cols-2">
-        <GatewaySettingsCard url="/api/payments/razorpay/account" hospital onSaved={overview.reload} title="Hospital Razorpay account"
-          description="Used by the super admin, and by admins without their own account while sharing is on." />
+        <div className="space-y-6">
+          <GatewaySettingsCard url="/api/payments/razorpay/account" hospital onSaved={overview.reload} title="Hospital Razorpay account"
+            description="Used by the super admin, and by admins without their own account while sharing is on." />
+          <GatewaySettingsCard url="/api/payments/razorpay/account" provider="cashfree" hospital onSaved={overview.reload} title="Hospital Cashfree account"
+            description="An alternative to Razorpay. Switching it on switches the hospital Razorpay account off, and the other way round." />
+        </div>
         <Card>
           <CardHeader title="Admin accounts" description="Where each admin's online collections go. Open an admin to set or remove their keys." />
           {overview.error ? <ErrorState message={overview.error} onRetry={overview.reload} /> : !o ? <Spinner /> : o.admins.length === 0 ? <EmptyState title="No admins yet" /> : (
             <ul className="divide-y divide-slate-100">
               {o.admins.map((a) => {
                 const own = a.gateway.configured && a.gateway.enabled;
-                const fallback = o.hospital.configured && o.hospital.enabled && o.hospital.shared;
+                const fallback = [o.hospital, o.hospitalCashfree].some((h) => h?.configured && h.enabled && h.shared);
                 return (
                   <li key={a.id} className="flex items-center gap-3 px-5 py-3 text-sm">
                     <div className="min-w-0 flex-1">
@@ -55,7 +60,7 @@ export default function PaymentGatewayPage() {
                     </div>
                     <div className="text-right">
                       {own ? (
-                        <><p className="font-mono text-xs text-slate-700">{a.gateway.keyId}</p><GatewayBadge mode={a.gateway.mode} /></>
+                        <><p className="text-xs text-slate-500">{providerLabel(a.gateway.provider)}</p><p className="font-mono text-xs text-slate-700">{a.gateway.keyId}</p><GatewayBadge mode={a.gateway.mode} /></>
                       ) : fallback ? (
                         <Badge tone="blue">Hospital account</Badge>
                       ) : (
@@ -94,7 +99,7 @@ function Transactions({ onChanged }: { onChanged: () => void }) {
     setBusy(t.id);
     try {
       const { data } = await api<GatewayTxn>(`/api/payments/razorpay/transactions/${t.id}/sync`, { method: "POST" });
-      toast(data.status === "Applied" ? `${formatMoney(data.amount)} recorded on ${data.target.code}` : `Razorpay status: ${TXN_STATUS_LABEL[data.status]}`, data.status === "Applied" ? "success" : "error");
+      toast(data.status === "Applied" ? `${formatMoney(data.amount)} recorded on ${data.target.code}` : `${providerLabel(data.provider)} status: ${TXN_STATUS_LABEL[data.status]}`, data.status === "Applied" ? "success" : "error");
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -110,7 +115,7 @@ function Transactions({ onChanged }: { onChanged: () => void }) {
       <div className="flex flex-col gap-3 border-b border-slate-100 p-4 md:flex-row">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
-          <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Bill / order no., payer, Razorpay ID, collected by…" className={cx(inputClass, "pl-9")} aria-label="Search payments" />
+          <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Bill / order no., payer, payment ID, collected by…" className={cx(inputClass, "pl-9")} aria-label="Search payments" />
         </div>
         <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className={cx(inputClass, "md:w-48")} aria-label="Status">
           {STATUS_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
@@ -130,7 +135,7 @@ function Transactions({ onChanged }: { onChanged: () => void }) {
                 <th className="px-4 py-2.5">Account</th>
                 <th className="px-4 py-2.5">Collected by</th>
                 <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5">Razorpay</th>
+                <th className="px-4 py-2.5">Gateway</th>
                 <th className="px-4 py-2.5" />
               </tr>
             </thead>
@@ -150,10 +155,10 @@ function Transactions({ onChanged }: { onChanged: () => void }) {
                     <Badge tone={t.status === "Unapplied" ? "red" : statusTone(TXN_STATUS_LABEL[t.status])}>{TXN_STATUS_LABEL[t.status]}</Badge>
                     {t.error && <p className="mt-1 max-w-64 text-xs text-red-600">{t.error}</p>}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-slate-500">{t.paymentId ?? t.orderId}{t.method && <p className="font-sans">{t.method.toUpperCase()}</p>}</td>
+                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-slate-500"><p className="font-sans font-medium text-slate-700">{providerLabel(t.provider)}</p>{t.paymentId ?? t.orderId}{t.method && <p className="font-sans">{t.method.toUpperCase()}</p>}</td>
                   <td className="px-4 py-2.5 text-right">
                     {t.status !== "Applied" && (
-                      <Button variant="secondary" loading={busy === t.id} disabled={!!busy && busy !== t.id} onClick={() => check(t)} title="Ask Razorpay and record the payment if it was captured">
+                      <Button variant="secondary" loading={busy === t.id} disabled={!!busy && busy !== t.id} onClick={() => check(t)} title={`Ask ${providerLabel(t.provider)} and record the payment if it was captured`}>
                         <RefreshCw className="size-3.5" /> Check
                       </Button>
                     )}

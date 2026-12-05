@@ -17,10 +17,14 @@ import { getRecordModel } from "@/models/records";
  * Milestone 1: create an ABHA with Aadhaar OTP, or verify an existing ABHA,
  * then link it to a patient. Aadhaar numbers, mobiles and OTPs go to ABDM
  * RSA-encrypted and are never stored. Tokens stay on the server, in a flow
- * document that expires after 30 minutes.
+ * document that expires after 30 minutes without activity: every step pushes
+ * the expiry back (sliding session).
  */
 
 const FLOW_TTL_MS = 30 * 60_000;
+/** ABDM / UIDAI OTPs are valid for about 10 minutes. */
+const OTP_TTL_MS = 10 * 60_000;
+const OTP_STEPS = new Set(["otp-sent", "mobile-otp-sent"]);
 const patients = () => getRecordModel("patients", "patients")!;
 
 /* ======================= encryption key ======================= */
@@ -101,8 +105,13 @@ type FlowDoc = Awaited<ReturnType<typeof loadFlow>>;
 
 async function loadFlow(user: SessionUser, id: unknown) {
   if (!isObjectId(id)) throw new ApiError(404, "This ABHA session has expired. Start again.");
-  const flow = await AbdmFlow.findOne({ _id: id, createdBy: user.id, expiresAt: { $gt: new Date() } }).select("+txnId +userToken");
-  if (!flow) throw new ApiError(404, "This ABHA session has expired. Start again.");
+  // Sliding expiry: any step on a live flow keeps it alive for another FLOW_TTL_MS.
+  const flow = await AbdmFlow.findOneAndUpdate(
+    { _id: id, createdBy: user.id, expiresAt: { $gt: new Date() } },
+    { $set: { expiresAt: new Date(Date.now() + FLOW_TTL_MS) } },
+    { new: true }
+  ).select("+txnId +userToken");
+  if (!flow) throw new ApiError(404, "This ABHA session has expired. Start again.", { session: "expired" });
   return flow;
 }
 
@@ -126,6 +135,9 @@ async function view(flow: FlowDoc, message: string | null = null): Promise<AbhaF
     mobileVerificationNeeded: flow.kind === "enrol" && flow.step === "enrolled" && !!flow.mobile && profile?.mobile !== flow.mobile,
     needsAddress: flow.kind === "enrol" && !!profile && !profile.abhaAddress,
     existingPatient,
+    // Seconds rather than timestamps, so a wrong clock on the workstation does not matter.
+    expiresIn: Math.max(0, Math.round((flow.expiresAt.getTime() - Date.now()) / 1000)),
+    otpExpiresIn: OTP_STEPS.has(flow.step ?? "") && flow.otpSentAt ? Math.max(0, Math.round((flow.otpSentAt.getTime() + OTP_TTL_MS - Date.now()) / 1000)) : null,
   };
 }
 
@@ -151,7 +163,7 @@ export async function enrolRequestOtp(user: SessionUser, aadhaarInput: unknown) 
     body: { txnId: "", scope: ["abha-enrol"], loginHint: "aadhaar", loginId: await encrypt(cfg, aadhaar), otpSystem: "aadhaar" },
   });
   if (!data?.txnId) throw new AbdmError("ABDM did not start the enrolment. Try again.");
-  const flow = await AbdmFlow.create({ kind: "enrol", method: "aadhaar", step: "otp-sent", txnId: data.txnId, createdBy: user.id, expiresAt: new Date(Date.now() + FLOW_TTL_MS) });
+  const flow = await AbdmFlow.create({ kind: "enrol", method: "aadhaar", step: "otp-sent", txnId: data.txnId, otpSentAt: new Date(), createdBy: user.id, expiresAt: new Date(Date.now() + FLOW_TTL_MS) });
   return view(flow, data.message ?? "OTP sent to the mobile linked with Aadhaar");
 }
 
@@ -190,6 +202,7 @@ export async function enrolMobileOtp(user: SessionUser, flowId: unknown) {
   });
   flow.txnId = data?.txnId ?? flow.txnId;
   flow.step = "mobile-otp-sent";
+  flow.otpSentAt = new Date();
   await flow.save();
   return view(flow, data?.message ?? `OTP sent to ${flow.mobile}`);
 }
@@ -264,7 +277,7 @@ export async function loginRequestOtp(user: SessionUser, methodInput: unknown, v
     body: { scope: m.scope, loginHint: m.loginHint, loginId: await encrypt(cfg, value), otpSystem: m.otpSystem },
   });
   if (!data?.txnId) throw new AbdmError("ABDM did not send an OTP. Try again.");
-  const flow = await AbdmFlow.create({ kind: "login", method, step: "otp-sent", txnId: data.txnId, createdBy: user.id, expiresAt: new Date(Date.now() + FLOW_TTL_MS) });
+  const flow = await AbdmFlow.create({ kind: "login", method, step: "otp-sent", txnId: data.txnId, otpSentAt: new Date(), createdBy: user.id, expiresAt: new Date(Date.now() + FLOW_TTL_MS) });
   return view(flow, data.message ?? "OTP sent");
 }
 

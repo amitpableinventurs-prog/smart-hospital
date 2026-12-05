@@ -2,7 +2,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { ApiClientError } from "@/lib/client";
-import { Alert, Button, Field, cx, errorRing, inputClass, omitKey } from "./ui";
+import { Alert, Button, Field, cx, errorRing, focusFirstInvalid, inputClass, omitKey, useHotkeyLayer } from "./ui";
 
 export interface ModalField {
   name: string;
@@ -15,11 +15,32 @@ export interface ModalField {
   min?: number;
   max?: number;
   maxLength?: number;
+  minLength?: number;
+  /** Required only when this returns true for the current values (e.g. a reason once a discount is given). */
+  requiredWhen?: (values: ModalValues) => boolean;
   wide?: boolean;
   defaultValue?: string | boolean;
 }
 
 export type ModalValues = Record<string, string | boolean>;
+
+/** One field's error, or null: required, number range and length. */
+function checkField(f: ModalField, values: ModalValues): string | null {
+  if (f.type === "checkbox") return null;
+  const v = String(values[f.name] ?? "").trim();
+  const required = f.required || !!f.requiredWhen?.(values);
+  if (!v) return required ? `${f.label} is required` : null;
+  if (f.minLength && required && v.length < f.minLength) return `${f.label}: at least ${f.minLength} characters`;
+  if (f.type === "number") {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return `${f.label} must be a number`;
+    if (f.min !== undefined && n < f.min) return `${f.label} must be at least ${f.min}`;
+    if (f.max !== undefined && n > f.max) return `${f.label} must be at most ${f.max}`;
+  }
+  if (f.type === "select" && f.options && !f.options.includes(v)) return `Choose a ${f.label.toLowerCase()}`;
+  if (f.maxLength && v.length > f.maxLength) return `${f.label} must be ${f.maxLength} characters or fewer`;
+  return null;
+}
 
 /**
  * Small workflow dialog (approve, settle, cancel…): renders the fields, sends
@@ -52,12 +73,14 @@ export function FormModal({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Keys of the screen behind are off while this is open; Ctrl+S / F10 submit this form.
+  useHotkeyLayer(true);
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
-    const missing = Object.fromEntries(fields.filter((f) => f.required && f.type !== "checkbox" && !String(values[f.name] ?? "").trim()).map((f) => [f.name, `${f.label} is required`]));
-    setErrors(missing);
-    if (Object.keys(missing).length) return;
+    const invalid = Object.fromEntries(fields.map((f) => [f.name, checkField(f, values)] as const).filter(([, err]) => err)) as Record<string, string>;
+    setErrors(invalid);
+    if (Object.keys(invalid).length) return focusFirstInvalid(document.querySelector<HTMLElement>(`[aria-label="${CSS.escape(title)}"]`));
     setBusy(true);
     setError(null);
     try {
@@ -69,9 +92,18 @@ export function FormModal({
     }
   }
 
+  /** Field-wise: re-checked on every change once it shows an error, and when the user leaves it. */
+  const validate = (f: ModalField, v: string | boolean | undefined, all: ModalValues = values) => {
+    const err = checkField(f, { ...all, [f.name]: v as string | boolean });
+    setErrors((x) => (err ? { ...x, [f.name]: err } : f.name in x ? omitKey(x, f.name) : x));
+  };
   const set = (name: string, v: string | boolean) => {
-    setValues((s) => ({ ...s, [name]: v }));
-    if (errors[name]) setErrors((x) => omitKey(x, name));
+    const next = { ...values, [name]: v };
+    setValues(next);
+    const f = fields.find((x) => x.name === name);
+    if (f && (errors[name] || f.type === "select")) validate(f, v, next);
+    // A field that is required only conditionally (requiredWhen) may stop being required.
+    for (const other of fields) if (other !== f && other.requiredWhen && errors[other.name]) validate(other, next[other.name], next);
   };
 
   return (
@@ -96,7 +128,7 @@ export function FormModal({
           <div className={cx("grid gap-4", size === "lg" && "sm:grid-cols-2")}>
             {fields.map((f, i) => {
               const id = `${formId}-${f.name}`;
-              const common = { id, disabled: busy, "aria-invalid": !!errors[f.name], className: cx(inputClass, errorRing(errors[f.name])), autoFocus: i === 0 };
+              const common = { id, disabled: busy, "aria-invalid": !!errors[f.name], className: cx(inputClass, errorRing(errors[f.name])), autoFocus: i === 0, onBlur: () => validate(f, values[f.name]) };
               if (f.type === "checkbox") {
                 return (
                   <label key={f.name} className={cx("flex items-start gap-2 text-sm text-slate-700", (f.wide || size === "md") && "sm:col-span-2")}>
@@ -111,7 +143,7 @@ export function FormModal({
               }
               const v = String(values[f.name] ?? "");
               return (
-                <Field key={f.name} label={f.label} htmlFor={id} required={f.required} error={errors[f.name]} hint={f.hint} className={f.wide ? "sm:col-span-2" : undefined}>
+                <Field key={f.name} label={f.label} htmlFor={id} required={f.required || !!f.requiredWhen?.(values)} error={errors[f.name]} hint={f.hint} className={f.wide ? "sm:col-span-2" : undefined}>
                   {f.type === "textarea" ? (
                     <textarea {...common} rows={3} value={v} maxLength={f.maxLength ?? 1000} placeholder={f.placeholder} onChange={(e) => set(f.name, e.target.value)} />
                   ) : f.type === "select" ? (

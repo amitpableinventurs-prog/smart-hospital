@@ -45,9 +45,11 @@ export async function api<T>(
   }
 
   if (res.status === 401 && !url.startsWith("/api/auth/login")) {
-    // Hard navigation on purpose: an expired session should drop all client state.
+    // Inside the app, SessionKeeper explains and offers to sign in again (so unsaved work stays on screen).
+    if (window.__sessionKeeper) window.dispatchEvent(new Event("session:expired"));
+    // Elsewhere a hard navigation on purpose: an expired session should drop all client state.
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+    else window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
   }
   if (!res.ok || !json?.success) {
     throw new ApiClientError(res.status, json?.error?.message ?? `Request failed (${res.status})`, json?.error?.fields);

@@ -1,6 +1,7 @@
 import "server-only";
 import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
 import { BILL_PAYMENT_MODES, BILL_TYPES, PAYER_TYPES, RATE_PLANS, SERVICE_CATEGORIES } from "@/lib/modules";
+import { defineModel } from "./define";
 import { modelName } from "./records";
 
 /**
@@ -230,6 +231,7 @@ const PrintSettingsSchema = new Schema(
     logo: String,
     customLogo: String,
     logoSize: String,
+    hospitalName: String,
     headerNote: String,
     terms: String,
     footer: String,
@@ -242,4 +244,4 @@ const PrintSettingsSchema = new Schema(
   { collection: "billing_print_settings", timestamps: true }
 );
 
-export const BillPrintSettingsModel: Model<InferSchemaType<typeof PrintSettingsSchema>> = mongoose.models.BillPrintSettings ?? mongoose.model("BillPrintSettings", PrintSettingsSchema);
+export const BillPrintSettingsModel = defineModel("BillPrintSettings", PrintSettingsSchema) as Model<InferSchemaType<typeof PrintSettingsSchema>>;

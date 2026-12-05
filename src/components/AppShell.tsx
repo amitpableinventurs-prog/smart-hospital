@@ -1,8 +1,8 @@
 "use client";
 
-import { Activity, BadgeCheck, Building2, CalendarDays, ChevronDown, CreditCard, Crown, FileHeart, Gem, KeyRound, LayoutDashboard, LogOut, Megaphone, Menu, PanelLeftClose, PanelLeftOpen, ReceiptIndianRupee, ShieldCheck, UserCog, X } from "lucide-react";
+import { Activity, BadgeCheck, Building2, CalendarDays, ChevronDown, CreditCard, Crown, FileHeart, Gem, Keyboard, KeyRound, LayoutDashboard, LogOut, Megaphone, Menu, PanelLeftClose, PanelLeftOpen, ReceiptIndianRupee, ShieldCheck, UserCog, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "@/lib/client";
 import type { LicenceView } from "@/lib/licence-protocol";
@@ -11,7 +11,9 @@ import { AssistantPanel } from "./assistant/AssistantPanel";
 import { BrandMark } from "./BrandTheme";
 import { PrintFrame, PrintProvider, type Letterhead } from "./print/PrintKit";
 import { ModuleIcon } from "./ModuleIcon";
-import { ToastProvider, cx } from "./ui";
+import { SessionKeeper } from "./SessionKeeper";
+import { ShortcutHelp } from "./ShortcutHelp";
+import { Kbd, ToastProvider, cx } from "./ui";
 
 export interface ShellUser {
   id: string;
@@ -51,7 +53,6 @@ function rememberSidebar(collapsed: boolean) {
 export function AppShell({ user, deployment, letterhead, sidebarCollapsed = false, children }: { user: ShellUser; deployment?: ShellDeployment; letterhead: Letterhead; sidebarCollapsed?: boolean; children: ReactNode }) {
   const pathname = usePathname();
   const tabParam = useSearchParams().get("tab");
-  const router = useRouter();
   // Menus belong to the page they were opened on, so navigating closes them.
   const [open, setOpenState] = useState<{ which: Popover; path: string } | null>(null);
   const openMenu = open?.path === pathname ? open.which : null;
@@ -118,13 +119,12 @@ export function AppShell({ user, deployment, letterhead, sidebarCollapsed = fals
   }, [openMenu]);
 
   async function signOut() {
+    if (signingOut) return;
     setSigningOut(true);
-    try {
-      await api("/api/auth/logout", { method: "POST" });
-    } finally {
-      router.replace("/login");
-      router.refresh();
-    }
+    await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    // One full load of /login: faster than a client navigation plus refresh (two server renders),
+    // and it drops every cached page of the signed-in session.
+    window.location.replace("/login");
   }
 
   /* ---------- Left sidebar ---------- */
@@ -205,7 +205,7 @@ export function AppShell({ user, deployment, letterhead, sidebarCollapsed = fals
 
         <div className={cx("transition-[padding] duration-200 print:!pl-0", collapsed ? "lg:pl-18" : "lg:pl-68")}>
           {/* ---------- Top bar: date, role and account (modules are in the side menu) ---------- */}
-          <header className="border-b border-slate-200/70 bg-white/80 backdrop-blur-xl backdrop-saturate-150 print:hidden">
+          <header className="relative z-20 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl backdrop-saturate-150 print:hidden">
             <div className="flex h-14 items-center gap-3 px-4 sm:px-6 lg:px-8">
               <button onClick={() => toggle("drawer")} className="-ml-1 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden" aria-label="Open menu">
                 <Menu className="size-5" />
@@ -217,6 +217,10 @@ export function AppShell({ user, deployment, letterhead, sidebarCollapsed = fals
                 </div>
               )}
               <div className="flex-1" />
+              <button onClick={() => window.dispatchEvent(new Event("hotkeys:help"))} title="Keyboard shortcuts (F1)" aria-label="Keyboard shortcuts"
+                className="hidden items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 md:inline-flex">
+                <Keyboard className="size-4" aria-hidden /> <Kbd>F1</Kbd>
+              </button>
               <span className={cx("hidden items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset sm:inline-flex", isSuper ? "bg-amber-50 text-amber-800 ring-amber-600/20" : "bg-brand-50 text-brand-700 ring-brand-600/15")}>
                 {isSuper ? <Crown className="size-3.5" aria-hidden /> : <ShieldCheck className="size-3.5" aria-hidden />}
                 {isSuper ? "Super Admin" : "Admin"}
@@ -266,6 +270,8 @@ export function AppShell({ user, deployment, letterhead, sidebarCollapsed = fals
           <PrintFrame className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8 print:max-w-none print:p-0">{children}</PrintFrame>
         </div>
         <AssistantPanel modules={user.modules} />
+        <ShortcutHelp />
+        <SessionKeeper />
       </div>
       </PrintProvider>
     </ToastProvider>

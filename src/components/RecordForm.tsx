@@ -5,7 +5,7 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client";
 import { toInputValue } from "@/lib/format";
 import { resolveRef, type FieldDef, type ResourceDef } from "@/lib/modules";
-import { validateRecord } from "@/lib/validation";
+import { validateField, validateRecord } from "@/lib/validation";
 import { Field, cx, errorRing, inputClass } from "./ui";
 
 export type FormValues = Record<string, string>;
@@ -66,6 +66,7 @@ export function RecordFields({
   onChange,
   refLabels,
   disabled,
+  onValidate,
 }: {
   resource: ResourceDef;
   values: FormValues;
@@ -73,8 +74,14 @@ export function RecordFields({
   onChange: (name: string, value: string) => void;
   refLabels?: Record<string, RefOption | RefOption[]>;
   disabled?: boolean;
+  /**
+   * Field-wise validation: called with a field's error (or null) when the user leaves it,
+   * and on every change while it shows an error, so the message updates or clears as they fix it.
+   */
+  onValidate?: (name: string, error: string | null) => void;
 }) {
   const formId = useId();
+  const check = (f: FieldDef, value: string) => onValidate?.(f.name, validateField(f, value));
   return (
     <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
       {resource.fields.map((f, i) => {
@@ -85,7 +92,26 @@ export function RecordFields({
               <h3 className={cx("text-xs font-semibold uppercase tracking-wider text-brand-700 sm:col-span-2", i > 0 && "mt-2 border-t border-slate-100 pt-4")}>{f.section}</h3>
             )}
             <Field label={f.label} htmlFor={id} required={f.required && !f.readOnly} error={errors[f.name]} hint={f.hint} className={f.wide ? "sm:col-span-2" : undefined}>
-              <FieldInput id={id} field={f} value={values[f.name] ?? ""} error={errors[f.name]} onChange={(v) => onChange(f.name, v)} initialRef={refLabels?.[f.name]} disabled={disabled || f.readOnly} />
+              <div
+                onBlur={(e) => {
+                  // Only when focus leaves the whole control (a picker has several focusable parts).
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) check(f, values[f.name] ?? "");
+                }}
+              >
+                <FieldInput
+                  id={id}
+                  field={f}
+                  value={values[f.name] ?? ""}
+                  error={errors[f.name]}
+                  onChange={(v) => {
+                    onChange(f.name, v);
+                    // Pickers and selects have no "leaving" moment worth waiting for; text is checked on blur.
+                    if (errors[f.name] || f.type === "select" || f.type === "ref" || f.type === "multiref" || f.type === "multiselect" || f.type === "date") check(f, v);
+                  }}
+                  initialRef={refLabels?.[f.name]}
+                  disabled={disabled || f.readOnly}
+                />
+              </div>
             </Field>
           </Fragment>
         );

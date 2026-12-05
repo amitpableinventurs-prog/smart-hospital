@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { AbhaWizard } from "@/components/abdm/AbhaWizard";
 import { useAbdmStatus } from "@/components/abdm/AbdmPatientCard";
 import { RecordFields, clientValidate, initialValues, toPayload, type FormValues } from "@/components/RecordForm";
-import { Alert, Button, Card, Kbd, PageHeader, omitKey, useHotkeys, useToast } from "@/components/ui";
+import { Alert, Button, Card, Kbd, PageHeader, focusFirstInvalid, omitKey, useHotkeys, useToast } from "@/components/ui";
 import { patientValuesFromAbha, type AbhaFlowView, type AbhaProfileView } from "@/lib/abdm/shared";
 import { ApiClientError, api } from "@/lib/client";
 import { MODULE_MAP } from "@/lib/modules";
@@ -63,6 +63,7 @@ export default function NewPatientPage() {
     setErrors(clientErrors);
     if (Object.keys(clientErrors).length) {
       setFormError("Please correct the highlighted fields.");
+      focusFirstInvalid(formRef.current);
       return;
     }
     setSaving(true);
@@ -82,7 +83,10 @@ export default function NewPatientPage() {
       toast(`Patient registered with ID ${data.code}${note}`);
       router.push(`/patients/${data.id}`);
     } catch (err) {
-      if (err instanceof ApiClientError && err.fields) setErrors(err.fields);
+      if (err instanceof ApiClientError && err.fields) {
+        setErrors(err.fields);
+        focusFirstInvalid(formRef.current);
+      }
       setFormError((err as Error).message);
       setSaving(false);
     }
@@ -119,10 +123,8 @@ export default function NewPatientPage() {
             values={values}
             errors={errors}
             disabled={saving}
-            onChange={(name, v) => {
-              setValues((s) => ({ ...s, [name]: v }));
-              if (errors[name]) setErrors((e) => omitKey(e, name));
-            }}
+            onChange={(name, v) => setValues((s) => ({ ...s, [name]: v }))}
+            onValidate={(name, error) => setErrors((e) => (error ? (e[name] === error ? e : { ...e, [name]: error }) : name in e ? omitKey(e, name) : e))}
           />
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-5">
             <Link href="/patients">

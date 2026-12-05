@@ -106,14 +106,37 @@ async function checkRefs(resource: ResourceDef, values: RecordValues) {
   if (Object.keys(errors).length) throw new ApiError(422, "Validation failed", errors);
 }
 
-function buildFilter(resource: ResourceDef, url: URL) {
+/** Text fields a keyword is matched against in a resource: its searchable fields, its label and its code. */
+function keywordConditions(resource: ResourceDef, rx: RegExp) {
+  const names = new Set(resource.fields.filter((f) => f.search || (f.type === "select" && f.list)).map((f) => f.name));
+  if (resource.labelField && resource.fields.some((f) => f.name === resource.labelField && f.type !== "ref")) names.add(resource.labelField);
+  const or: Record<string, unknown>[] = [...names].map((n) => ({ [n]: rx }));
+  if (resource.codePrefix) or.push({ code: rx });
+  return or;
+}
+
+/** Records whose own fields do not hold the keyword can still match through what they point at (patient name, doctor…). */
+const REF_MATCH_LIMIT = 500;
+
+async function buildFilter(resource: ResourceDef, url: URL) {
   const filter: Record<string, unknown> = {};
   const q = url.searchParams.get("search")?.trim();
   if (q) {
     const rx = new RegExp(escapeRegex(q.slice(0, 100)), "i");
-    const or: Record<string, unknown>[] = resource.fields.filter((f) => f.search).map((f) => ({ [f.name]: rx }));
-    if (resource.codePrefix) or.push({ code: rx });
-    if (or.length) filter.$or = or;
+    const or = keywordConditions(resource, rx);
+    const refFields = resource.fields.filter((f) => (f.type === "ref" || f.type === "multiref") && f.list && f.ref);
+    const matches = await Promise.all(
+      refFields.map(async (f) => {
+        const target = resolveRef(f.ref!);
+        const cond = target && keywordConditions(target.resource, rx);
+        if (!target || !cond?.length) return null;
+        const ids = await model(target.module, target.resource).find({ $or: cond }).select("_id").limit(REF_MATCH_LIMIT).lean<{ _id: Types.ObjectId }[]>();
+        return ids.length ? { [f.name]: { $in: ids.map((d) => d._id) } } : null;
+      })
+    );
+    or.push(...matches.filter((m): m is NonNullable<typeof m> => m !== null));
+    // Nothing to search in: no record can match.
+    filter.$or = or.length ? or : [{ _id: null }];
   }
   for (const field of resource.fields) {
     const v = url.searchParams.get(field.name);
@@ -133,7 +156,7 @@ export async function listRecords(moduleKey: string, resourceKey: string, req: R
   await rulesFor(mod, resource).beforeList?.();
 
   const { page, limit, skip } = parsePaging(url);
-  const filter = buildFilter(resource, url);
+  const filter = await buildFilter(resource, url);
   const sortField = url.searchParams.get("sort");
   const sortable = new Set(["createdAt", "updatedAt", "code", ...resource.fields.filter((f) => f.type !== "ref" && f.type !== "multiref" && f.type !== "image").map((f) => f.name)]);
   const sort: Record<string, 1 | -1> = { [sortField && sortable.has(sortField) ? sortField : "createdAt"]: url.searchParams.get("order") === "asc" ? 1 : -1 };

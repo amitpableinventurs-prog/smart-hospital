@@ -5,12 +5,17 @@ import { useState } from "react";
 import { ApiClientError, api } from "@/lib/client";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { useApiQuery } from "@/lib/useApi";
-import { Alert, Badge, Button, Field, Modal, inputClass, statusTone } from "../ui";
+import { Alert, Badge, Button, Field, Modal, cx, errorRing, inputClass, statusTone } from "../ui";
 
 export type PayTargetKind = "lab_order" | "pharmacy_sale" | "ambulance_trip";
 
+export type GatewayProviderKey = "razorpay" | "cashfree";
+const PROVIDER_LABEL: Record<GatewayProviderKey, string> = { razorpay: "Razorpay", cashfree: "Cashfree" };
+export const providerLabel = (p?: GatewayProviderKey | null) => PROVIDER_LABEL[p ?? "razorpay"] ?? "Razorpay";
+
 export interface GatewayConfig {
   enabled: boolean;
+  provider: GatewayProviderKey | null;
   source: "hospital" | "user" | null;
   label: string | null;
   keyId: string | null;
@@ -19,6 +24,7 @@ export interface GatewayConfig {
 
 export interface GatewayTxn {
   id: string;
+  provider?: GatewayProviderKey;
   account: string;
   accountScope: "hospital" | "user" | null;
   keyId: string | null;
@@ -53,6 +59,7 @@ export function useGateway() {
 /* ======================= checkout ======================= */
 
 interface CheckoutOrder {
+  provider: "razorpay";
   txnId: string;
   keyId: string;
   orderId: string;
@@ -61,6 +68,20 @@ interface CheckoutOrder {
   name: string;
   description: string;
   prefill: { name: string; contact: string };
+}
+interface CashfreeOrder {
+  provider: "cashfree";
+  txnId: string;
+  orderId: string;
+  paymentSessionId: string;
+  environment: "sandbox" | "production";
+}
+interface CashfreeResult {
+  error?: { message?: string; code?: string };
+  paymentDetails?: { paymentMessage?: string };
+}
+interface CashfreeInstance {
+  checkout(options: { paymentSessionId: string; redirectTarget: "_modal" | "_self" | "_blank" }): Promise<CashfreeResult>;
 }
 interface CheckoutResponse {
   razorpay_order_id: string;
@@ -74,6 +95,7 @@ interface RazorpayInstance {
 declare global {
   interface Window {
     Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
+    Cashfree?: (options: { mode: "sandbox" | "production" }) => CashfreeInstance;
   }
 }
 
@@ -83,27 +105,52 @@ export class CheckoutClosed extends Error {
   }
 }
 
-let loader: Promise<void> | null = null;
-export function loadCheckout() {
-  if (window.Razorpay) return Promise.resolve();
-  loader ??= new Promise<void>((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = "https://checkout.razorpay.com/v1/checkout.js";
-    s.async = true;
-    s.onload = () => resolve();
-    s.onerror = () => {
-      loader = null;
-      s.remove();
-      reject(new Error("Could not load Razorpay checkout. Check the internet connection."));
-    };
-    document.body.appendChild(s);
-  });
-  return loader;
+const loaders = new Map<string, Promise<void>>();
+function loadScript(src: string, name: string, ready: () => boolean) {
+  if (ready()) return Promise.resolve();
+  let p = loaders.get(src);
+  if (!p) {
+    p = new Promise<void>((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => {
+        loaders.delete(src);
+        s.remove();
+        reject(new Error(`Could not load ${name} checkout. Check the internet connection.`));
+      };
+      document.body.appendChild(s);
+    });
+    loaders.set(src, p);
+  }
+  return p;
 }
 
-/** Raise an order, open Razorpay checkout, and have the server verify and record the payment. */
-async function payOnline(kind: PayTargetKind, id: string, amount: number): Promise<GatewayTxn> {
-  const { data: o } = await api<CheckoutOrder>("/api/payments/razorpay/orders", { method: "POST", body: { kind, id, amount } });
+export function loadCheckout() {
+  return loadScript("https://checkout.razorpay.com/v1/checkout.js", "Razorpay", () => !!window.Razorpay);
+}
+
+/**
+ * Cashfree: open the checkout modal from the order's payment session, then have the server ask
+ * Cashfree whether the order was paid (the browser's result is not trusted) and record it.
+ */
+async function payWithCashfree(o: CashfreeOrder): Promise<GatewayTxn> {
+  await loadScript("https://sdk.cashfree.com/js/v3/cashfree.js", "Cashfree", () => !!window.Cashfree);
+  const result = await window.Cashfree!({ mode: o.environment }).checkout({ paymentSessionId: o.paymentSessionId, redirectTarget: "_modal" });
+  const { data } = await api<GatewayTxn>("/api/payments/razorpay/verify", { method: "POST", body: { txnId: o.txnId } });
+  if (data.status === "Applied") return data;
+  if (data.status === "Unapplied") throw new Error(data.error ?? "The payment was received but could not be recorded on the bill.");
+  if (data.status === "Failed") throw new Error(`Cashfree reports this payment failed${data.error ? `: ${data.error}` : ""}.`);
+  if (result?.error) throw new CheckoutClosed();
+  throw new Error("Cashfree has not confirmed the payment yet. Use Check below in a moment.");
+}
+
+/** Raise an order, open the gateway's checkout, and have the server verify and record the payment. */
+async function payOnline(kind: PayTargetKind, id: string, amount: number, phone: string): Promise<GatewayTxn> {
+  const { data: order } = await api<CheckoutOrder | CashfreeOrder>("/api/payments/razorpay/orders", { method: "POST", body: { kind, id, amount, ...(phone ? { phone } : {}) } });
+  if (order.provider === "cashfree") return payWithCashfree(order);
+  const o = order;
   await loadCheckout();
   const response = await new Promise<CheckoutResponse>((resolve, reject) => {
     const rz = new window.Razorpay!({
@@ -131,7 +178,7 @@ export function GatewayBadge({ mode }: { mode: "test" | "live" | null }) {
   return <Badge tone={mode === "live" ? "green" : "amber"}>{mode === "live" ? "Live" : "Test mode"}</Badge>;
 }
 
-/** "Pay online" button for a payable record; hidden when no Razorpay account applies to this login. */
+/** "Pay online" button for a payable record; hidden when no gateway account applies to this login. */
 export function PayOnlineButton({ kind, id, due, onPaid, className }: { kind: PayTargetKind; id: string; due: number; onPaid: () => void; className?: string }) {
   const gateway = useGateway();
   const [open, setOpen] = useState(false);
@@ -146,6 +193,10 @@ export function PayOnlineButton({ kind, id, due, onPaid, className }: { kind: Pa
 
 function OnlinePaymentModal({ kind, id, due, gateway, onClose, onPaid }: { kind: PayTargetKind; id: string; due: number; gateway: GatewayConfig; onClose: () => void; onPaid: () => void }) {
   const [amount, setAmount] = useState(String(due));
+  const [phone, setPhone] = useState("");
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const name = providerLabel(gateway.provider);
+  const isCashfree = gateway.provider === "cashfree";
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -156,12 +207,16 @@ function OnlinePaymentModal({ kind, id, due, gateway, onClose, onPaid }: { kind:
     setNotice(null);
     const value = Number(amount);
     if (!(value >= 1 && value <= due)) return setError(`Enter an amount between 1 and ${due}`);
+    const digits = phone.replace(/\D/g, "");
+    if (isCashfree && digits && digits.slice(-10).length !== 10) return setPhoneError("Enter a 10-digit mobile number");
+    setPhoneError(null);
     setBusy("pay");
     try {
-      await payOnline(kind, id, value);
+      await payOnline(kind, id, value, digits);
       onPaid();
     } catch (e) {
       if (e instanceof CheckoutClosed) setNotice(e.message);
+      else if (e instanceof ApiClientError && e.fields?.phone) setPhoneError(e.fields.phone);
       else setError(e instanceof ApiClientError && e.fields ? Object.values(e.fields)[0] : (e as Error).message);
       history.reload();
     } finally {
@@ -176,7 +231,7 @@ function OnlinePaymentModal({ kind, id, due, gateway, onClose, onPaid }: { kind:
     try {
       const { data } = await api<GatewayTxn>(`/api/payments/razorpay/transactions/${txn.id}/sync`, { method: "POST" });
       if (data.status === "Applied") return onPaid();
-      setNotice(data.status === "Failed" ? `Razorpay reports this payment failed${data.error ? `: ${data.error}` : ""}.` : "Razorpay has no completed payment for this order yet.");
+      setNotice(data.status === "Failed" ? `${providerLabel(txn.provider)} reports this payment failed${data.error ? `: ${data.error}` : ""}.` : `${providerLabel(txn.provider)} has no completed payment for this order yet.`);
       history.reload();
     } catch (e) {
       setError((e as Error).message);
@@ -188,8 +243,8 @@ function OnlinePaymentModal({ kind, id, due, gateway, onClose, onPaid }: { kind:
 
   const pending = (history.data ?? []).filter((t) => t.status !== "Applied");
   return (
-    <Modal open onClose={onClose} size="md" title="Collect online with Razorpay" description={`Balance due ${formatMoney(due)}`}
-      footer={<><Button variant="secondary" onClick={onClose} disabled={busy === "pay"}>Close</Button><Button loading={busy === "pay"} onClick={pay}><CreditCard className="size-4" /> Open Razorpay checkout</Button></>}>
+    <Modal open onClose={onClose} size="md" title={`Collect online with ${name}`} description={`Balance due ${formatMoney(due)}`}
+      footer={<><Button variant="secondary" onClick={onClose} disabled={busy === "pay"}>Close</Button><Button loading={busy === "pay"} onClick={pay}><CreditCard className="size-4" /> Open {name} checkout</Button></>}>
       <div className="space-y-4">
         {error && <Alert>{error}</Alert>}
         {notice && <Alert tone="amber">{notice}</Alert>}
@@ -198,9 +253,14 @@ function OnlinePaymentModal({ kind, id, due, gateway, onClose, onPaid }: { kind:
           <span className="font-mono text-xs text-slate-500">{gateway.keyId}</span>
           <GatewayBadge mode={gateway.mode} />
         </div>
-        <Field label="Amount" htmlFor="rzp-amount" required hint="The patient pays by UPI, card or net banking in the Razorpay window. The payment is recorded automatically once Razorpay confirms it.">
+        <Field label="Amount" htmlFor="rzp-amount" required hint={`The patient pays by UPI, card or net banking in the ${name} window. The payment is recorded automatically once ${name} confirms it.`}>
           <input id="rzp-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} className={inputClass} />
         </Field>
+        {isCashfree && (
+          <Field label="Patient mobile" htmlFor="cf-phone" error={phoneError ?? undefined} hint="Cashfree needs a mobile number. Leave blank to use the one on the patient's record.">
+            <input id="cf-phone" type="tel" inputMode="numeric" maxLength={14} value={phone} onChange={(e) => { setPhone(e.target.value.replace(/[^0-9+ ]/g, "")); setPhoneError(null); }} className={cx(inputClass, errorRing(phoneError ?? undefined))} />
+          </Field>
+        )}
         {pending.length > 0 && (
           <div>
             <p className="mb-1.5 text-xs font-medium text-slate-500">Earlier online attempts</p>
@@ -211,7 +271,7 @@ function OnlinePaymentModal({ kind, id, due, gateway, onClose, onPaid }: { kind:
                     <p className="text-slate-800">{formatMoney(t.amount)} <Badge tone={t.status === "Unapplied" ? "red" : statusTone(TXN_STATUS_LABEL[t.status])}>{TXN_STATUS_LABEL[t.status]}</Badge></p>
                     <p className="truncate text-xs text-slate-500">{formatDateTime(t.createdAt)} · {t.createdByName}{t.error ? ` · ${t.error}` : ""}</p>
                   </div>
-                  <Button variant="secondary" loading={busy === t.id} disabled={!!busy && busy !== t.id} onClick={() => sync(t)} title="Ask Razorpay whether this order was paid">
+                  <Button variant="secondary" loading={busy === t.id} disabled={!!busy && busy !== t.id} onClick={() => sync(t)} title={`Ask ${providerLabel(t.provider)} whether this order was paid`}>
                     <RefreshCw className="size-3.5" /> Check
                   </Button>
                 </li>

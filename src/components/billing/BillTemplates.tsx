@@ -39,12 +39,8 @@ function billView(b: Bill, s: BillPrintSettings) {
     return { rate, taxable: of.reduce((t, l) => t + l.taxable, 0), tax: of.reduce((t, l) => t + l.gst, 0) };
   });
   const title = b.status === "Provisional" ? "Provisional bill" : b.status === "Cancelled" ? "Cancelled bill" : b.gstAmount > 0 ? "Tax invoice" : "Final bill";
-  const stamp =
-    b.status === "Cancelled" ? { text: "Cancelled", tone: "red" as const }
-    : b.status === "Provisional" ? { text: "Provisional", tone: "amber" as const }
-    : b.patientDue <= 0 && b.patientShare > 0 ? { text: "Paid", tone: "green" as const }
-    : b.patientDue > 0 && b.patientPaid > 0 ? { text: "Part paid", tone: "amber" as const }
-    : null;
+  // No payment stamps (paid / part paid / provisional): only a cancelled bill is marked, so it cannot pass as valid.
+  const stamp = b.status === "Cancelled" ? { text: "Cancelled", tone: "red" as const } : null;
   const terms = s.terms.split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
   return {
     b,
@@ -54,6 +50,7 @@ function billView(b: Bill, s: BillPrintSettings) {
     gst,
     title,
     stamp: s.showStamp ? stamp : null,
+    name: s.hospitalName || b.hospital.name,
     logo: printLogo(s, b.hospital),
     terms,
     footer: s.footer || b.hospital.footer || "",
@@ -114,7 +111,7 @@ function Modern({ v }: { v: View }) {
         <div className="flex min-w-0 items-center gap-4">
           <Logo v={v} />
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold leading-tight tracking-tight text-slate-900">{b.hospital.name}</h1>
+            <h1 className="text-2xl font-bold leading-tight tracking-tight text-slate-900">{v.name}</h1>
             {s.headerNote && <p className="mt-0.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">{s.headerNote}</p>}
             {b.hospital.address && <p className="mt-1 text-xs text-slate-500">{b.hospital.address}</p>}
             {v.contact && <p className="text-xs text-slate-500">{v.contact}</p>}
@@ -270,7 +267,7 @@ function Classic({ v }: { v: View }) {
       <header className="relative flex items-center justify-center gap-4 pb-3">
         <Logo v={v} className="absolute left-0 top-0" />
         <div className={cx("text-center", v.logo && "px-28")}>
-          <h1 className="text-2xl font-bold uppercase tracking-wide text-[var(--accent)]">{b.hospital.name}</h1>
+          <h1 className="text-2xl font-bold uppercase tracking-wide text-[var(--accent)]">{v.name}</h1>
           {s.headerNote && <p className="text-xs italic text-slate-600">{s.headerNote}</p>}
           {b.hospital.address && <p className="text-xs text-slate-700">{b.hospital.address}</p>}
           {v.contact && <p className="text-xs text-slate-700">{v.contact}</p>}
@@ -365,7 +362,7 @@ function Compact({ v }: { v: View }) {
     <article className="bill-doc mx-auto w-[80mm] max-w-full bg-white p-3 font-mono text-[11px] leading-snug text-black shadow-sm ring-1 ring-slate-200 print:w-auto print:p-0 print:shadow-none print:ring-0">
       <header className="text-center">
         {v.logo && <Logo v={v} className="mx-auto mb-1 !max-h-14 grayscale" />}
-        <p className="text-sm font-bold uppercase">{b.hospital.name}</p>
+        <p className="text-sm font-bold uppercase">{v.name}</p>
         {s.headerNote && <p>{s.headerNote}</p>}
         {b.hospital.address && <p>{b.hospital.address}</p>}
         {b.hospital.phone && <p>Ph: {b.hospital.phone}</p>}

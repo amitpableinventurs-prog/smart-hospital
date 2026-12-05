@@ -41,7 +41,9 @@ await section("Auth & sessions", async () => {
 
   // Throwaway admin for password change, lockout and deactivation.
   const email = `e2e-auth-${RUN}@e2e.local`.toLowerCase();
-  r = await sa.post("/api/admins", { name: "E2E Auth Tester", email, password: "Start@1234", modules: ["patients"] });
+  r = await sa.post("/api/admins", { name: "No Phone", email: `nophone-${RUN}@e2e.local`.toLowerCase(), password: "Start@1234", modules: ["patients"] });
+  check(r.status === 422 && r.error.includes("phone"), "admin without a phone number is rejected", `${r.status}`);
+  r = await sa.post("/api/admins", { name: "E2E Auth Tester", email, phone: "9876543210", password: "Start@1234", modules: ["patients"] });
   check(r.status === 201 || r.ok, "super admin creates an admin", r.error);
   const adminId = r.data?.id;
   r = await sa.post("/api/admins", { name: "Dup", email, password: "Start@1234", modules: [] });

@@ -106,6 +106,16 @@ function parseField(field: FieldDef, raw: unknown): { value?: RecordValues[strin
 }
 
 /**
+ * One field on its own, for checking as the user leaves it (the form still validates
+ * everything, plus cross-field rules, on save). A blank field with a default is fine.
+ */
+export function validateField(field: FieldDef, raw: unknown): string | null {
+  if (field.readOnly) return null;
+  if (isEmpty(raw) && field.default !== undefined) return null;
+  return parseField(field, raw).error ?? null;
+}
+
+/**
  * Validate input against a resource definition.
  * With `partial`, only fields present in the input are validated (for PATCH),
  * and `existing` supplies the other values for cross-field checks.

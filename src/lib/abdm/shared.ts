@@ -44,6 +44,10 @@ export interface AbhaFlowView {
   needsAddress: boolean;
   /** A patient already registered with this ABHA. */
   existingPatient: { id: string; code: string; name: string } | null;
+  /** Seconds until the desk session ends; each step extends it (30 min without activity). */
+  expiresIn: number;
+  /** While an OTP is awaited: seconds until it lapses (0 = expired, resend). */
+  otpExpiresIn: number | null;
 }
 
 export const HI_TYPE_LABELS: Record<string, string> = {

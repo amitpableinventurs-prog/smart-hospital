@@ -42,5 +42,8 @@ export const POST = handle(async (req) => {
     },
     { history: loadHistory(body.messages), message, pending, decision }
   );
-  return ok(result);
+  // The model name is internal: users see "AI assistant", never the provider or model.
+  const { model: _model, ...reply } = result;
+  void _model;
+  return ok(reply);
 });

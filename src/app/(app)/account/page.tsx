@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { PasswordInput } from "@/components/PasswordInput";
 import { GatewaySettingsCard } from "@/components/payments/GatewaySettings";
-import { Alert, Button, Card, CardHeader, Field, PageHeader, cx, errorRing, inputClass, useToast } from "@/components/ui";
+import { Alert, Button, Card, CardHeader, Field, PageHeader, errorRing, useToast } from "@/components/ui";
 import { ApiClientError, api } from "@/lib/client";
 import { useApiQuery } from "@/lib/useApi";
 import { PASSWORD_MIN, validatePassword } from "@/lib/validation";
@@ -54,13 +55,13 @@ export default function AccountPage() {
         <form onSubmit={submit} noValidate className="space-y-4 p-5">
           {formError && <Alert>{formError}</Alert>}
           <Field label="Current password" htmlFor="cur" required error={errors.currentPassword}>
-            <input id="cur" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={cx(inputClass, errorRing(errors.currentPassword))} />
+            <PasswordInput id="cur" autoComplete="current-password" value={current} onChange={setCurrent} className={errorRing(errors.currentPassword)} />
           </Field>
           <Field label="New password" htmlFor="new" required error={errors.newPassword} hint={`At least ${PASSWORD_MIN} characters with letters and numbers.`}>
-            <input id="new" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className={cx(inputClass, errorRing(errors.newPassword))} />
+            <PasswordInput id="new" autoComplete="new-password" value={next} onChange={setNext} onGenerate={setConfirm} className={errorRing(errors.newPassword)} />
           </Field>
           <Field label="Confirm new password" htmlFor="conf" required error={errors.confirm}>
-            <input id="conf" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={cx(inputClass, errorRing(errors.confirm))} />
+            <PasswordInput id="conf" autoComplete="new-password" value={confirm} onChange={setConfirm} className={errorRing(errors.confirm)} />
           </Field>
           <div className="flex justify-end pt-2">
             <Button type="submit" loading={saving}>Update password</Button>
@@ -68,12 +69,16 @@ export default function AccountPage() {
         </form>
       </Card>
       {me?.role === "admin" && (
-        <GatewaySettingsCard url="/api/payments/razorpay/account" title="Razorpay — my account"
-          description="Online payments you collect (Lab, Pharmacy, Ambulance) go to this Razorpay account. Without it, the hospital account is used if the super admin allows it." />
+        <>
+          <GatewaySettingsCard url="/api/payments/razorpay/account" title="Razorpay — my account"
+            description="Online payments you collect (Lab, Pharmacy, Ambulance) go to this Razorpay account. Without it, the hospital account is used if the super admin allows it." />
+          <GatewaySettingsCard url="/api/payments/razorpay/account" provider="cashfree" title="Cashfree — my account"
+            description="Use Cashfree instead of Razorpay. Only one of the two is on at a time." />
+        </>
       )}
       {me?.role === "super_admin" && (
         <Card>
-          <CardHeader title="Razorpay" description="The hospital account and each admin's account are managed on the Payment Gateway page." />
+          <CardHeader title="Payment gateway" description="The hospital Razorpay / Cashfree account and each admin's account are managed on the Payment Gateway page." />
           <div className="p-5"><Link href="/super-admin/payments"><Button variant="secondary">Open Payment Gateway</Button></Link></div>
         </Card>
       )}
