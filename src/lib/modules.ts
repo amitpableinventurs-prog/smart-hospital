@@ -153,7 +153,7 @@ export const PAYMENT_MODES = ["Cash", "Card", "UPI", "Bank Transfer", "Credit"] 
 /** Index matches Date#getUTCDay(). */
 export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const WORK_WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
-const DEPARTMENTS = [
+export const DEPARTMENTS = [
   "General Medicine",
   "Cardiology",
   "Orthopedics",

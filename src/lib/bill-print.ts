@@ -35,6 +35,8 @@ export interface BillPrintSettings {
   /** data:image/...;base64 — only used when `logo` is "custom". */
   customLogo: string | null;
   logoSize: LogoSize;
+  /** Name printed at the top of bills; blank uses the hospital's branding name. */
+  hospitalName: string;
   /** Line under the hospital name, e.g. "NABH accredited · 24×7 emergency". */
   headerNote: string;
   /** Terms & conditions, one per line. */
@@ -53,6 +55,7 @@ export const DEFAULT_PRINT_SETTINGS: BillPrintSettings = {
   logo: "branding",
   customLogo: null,
   logoSize: "md",
+  hospitalName: "",
   headerNote: "",
   terms: "",
   footer: "",

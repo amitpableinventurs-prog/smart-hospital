@@ -10,6 +10,8 @@ export interface SessionClaims {
   sub: string;
   role: Role;
   tv: number;
+  /** Expiry (seconds since the epoch); set when read from a cookie. */
+  exp?: number;
 }
 
 function secret() {
@@ -32,7 +34,7 @@ export async function verifySession(token: string | undefined): Promise<SessionC
   try {
     const { payload } = await jwtVerify(token, secret(), { algorithms: ["HS256"] });
     if (typeof payload.sub !== "string") return null;
-    return { sub: payload.sub, role: payload.role as Role, tv: Number(payload.tv ?? 0) };
+    return { sub: payload.sub, role: payload.role as Role, tv: Number(payload.tv ?? 0), exp: payload.exp };
   } catch {
     return null;
   }

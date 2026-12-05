@@ -157,6 +157,17 @@ async function releaseFromWorkshop(vehicleId: unknown, exceptJob: unknown) {
   if (!open) await M("ambulance", "vehicles").updateOne({ _id: vehicleId, status: "Maintenance" }, { $set: { status: "Available" } });
 }
 
+/* ---------- OT and ICU ---------- */
+
+/** OT bookings that hold the theatre and the team. */
+const OPEN_OT = ["Scheduled", "In Progress"];
+
+/** An ICU bed becomes available again once nobody is admitted in it (beds under maintenance stay so). */
+async function freeIcuBed(bedId: unknown) {
+  const still = await M("icu", "admissions").countDocuments({ bed: bedId, status: "Admitted" });
+  if (!still) await M("icu", "beds").updateOne({ _id: bedId, status: "Occupied" }, { $set: { status: "Available" } });
+}
+
 export const RULES: Record<string, ResourceRules> = {
   "patients.patients": {
     beforeSave: async (v, existing) => {
@@ -258,6 +269,112 @@ export const RULES: Record<string, ResourceRules> = {
         const booked = await M("doctors", "appointments").countDocuments({ doctor: m.doctor, status: "Scheduled", date: { $gte: from, $lte: to } });
         if (booked) reject("status", `${booked} scheduled appointment(s) fall in this period. Reschedule or cancel them before approving.`);
       }
+    },
+  },
+
+  /* ---------- OT, ICU and the operation register ---------- */
+
+  "ot.theatres": {
+    beforeSave: async (v, existing) => {
+      if (existing && v.status === "Inactive" && existing.status !== "Inactive") {
+        const upcoming = await M("ot", "schedule").countDocuments({ theatre: existing._id, status: { $in: OPEN_OT }, surgeryDate: { $gte: startOfToday() } });
+        if (upcoming) reject("status", `${upcoming} upcoming booking(s) are scheduled in this theatre. Move or cancel them first.`);
+      }
+    },
+  },
+
+  "ot.schedule": {
+    beforeSave: async (v, existing) => {
+      const m = { ...(existing ?? {}), ...v } as RecordValues;
+      if (m.anesthetist && String(m.anesthetist) === String(m.surgeon)) reject("anesthetist", "The anaesthetist must be a different doctor from the surgeon");
+      if (!OPEN_OT.includes(String(m.status))) return;
+      // Re-check only when something that affects the slot changes.
+      if (existing && ["theatre", "surgeryDate", "startTime", "durationMinutes", "surgeon", "anesthetist", "status"].every((k) => v[k] === undefined)) return;
+      if (!(m.surgeryDate instanceof Date) || typeof m.startTime !== "string") return;
+
+      if (!existing || v.theatre !== undefined) {
+        const theatre = await M("ot", "theatres").findById(m.theatre).select("name status").lean<Doc>();
+        if (!theatre) reject("theatre", "Theatre not found");
+        if (theatre.status !== "Active") reject("theatre", `${theatre.name} is inactive`);
+      }
+
+      const start = minutes(m.startTime);
+      const end = start + Number(m.durationMinutes ?? 0);
+      const sameDay = await M("ot", "schedule")
+        .find({ surgeryDate: m.surgeryDate, status: { $in: OPEN_OT }, ...notSelf(existing) })
+        .select("code theatre surgeon anesthetist startTime durationMinutes")
+        .lean<Doc[]>();
+      const people = [m.surgeon, m.anesthetist].filter(Boolean).map(String);
+      for (const b of sameDay) {
+        const bStart = minutes(String(b.startTime));
+        const bEnd = bStart + Number(b.durationMinutes ?? 0);
+        if (!(start < bEnd && bStart < end)) continue;
+        const slot = `${b.code} (${b.startTime}, ${b.durationMinutes} min)`;
+        if (String(b.theatre) === String(m.theatre)) reject("startTime", `The theatre is already booked for ${slot}`);
+        const theirs = [b.surgeon, b.anesthetist].filter(Boolean).map(String);
+        if (people.some((p) => theirs.includes(p))) reject(theirs.includes(String(m.surgeon)) ? "surgeon" : "anesthetist", `The doctor is already in ${slot}`);
+      }
+    },
+  },
+
+  "icu.beds": {
+    beforeSave: async (v, existing) => {
+      if (!existing || v.status === undefined || v.status === "Occupied") return;
+      const patient = await M("icu", "admissions").findOne({ bed: existing._id, status: "Admitted" }).select("code").lean<Doc>();
+      if (patient) reject("status", `${patient.code} is admitted in this bed. Discharge or transfer the patient first.`);
+    },
+  },
+
+  "icu.admissions": {
+    beforeSave: async (v, existing) => {
+      const m = { ...(existing ?? {}), ...v } as RecordValues;
+      if (m.status !== "Admitted" && !m.dischargedAt && (v.status !== undefined || !existing)) v.dischargedAt = new Date();
+      if (m.status !== "Admitted") return;
+      if (existing && existing.status === "Admitted" && v.bed === undefined && v.patient === undefined) return;
+
+      const bed = await M("icu", "beds").findById(m.bed).select("bedNumber unit status").lean<Doc>();
+      if (!bed) reject("bed", "ICU bed not found");
+      if (bed.status === "Maintenance") reject("bed", `${bed.bedNumber} is under maintenance`);
+      const inBed = await M("icu", "admissions").findOne({ bed: bed._id, status: "Admitted", ...notSelf(existing) }).select("code").lean<Doc>();
+      if (inBed) reject("bed", `${bed.bedNumber} is occupied (${inBed.code})`);
+      const already = await M("icu", "admissions").findOne({ patient: m.patient, status: "Admitted", ...notSelf(existing) }).select("code").lean<Doc>();
+      if (already) reject("patient", `The patient is already admitted in the ICU (${already.code})`);
+    },
+    // Keep bed status in step: occupied while the patient is admitted, free again after.
+    afterSave: async (doc, existing) => {
+      if (existing?.status === "Admitted" && (String(existing.bed) !== String(doc.bed) || doc.status !== "Admitted")) await freeIcuBed(existing.bed);
+      if (doc.status === "Admitted") await M("icu", "beds").updateOne({ _id: doc.bed }, { $set: { status: "Occupied" } });
+    },
+    afterDelete: async (d) => {
+      if (d.status === "Admitted") await freeIcuBed(d.bed);
+    },
+  },
+
+  "icu.observations": {
+    beforeSave: async (v, existing) => {
+      const m = { ...(existing ?? {}), ...v } as RecordValues;
+      if (!(m.recordedAt instanceof Date)) return;
+      const adm = await M("icu", "admissions").findById(m.icuAdmission).select("admittedAt dischargedAt status").lean<Doc>();
+      if (!adm) reject("icuAdmission", "ICU admission not found");
+      if (adm.admittedAt instanceof Date && m.recordedAt < adm.admittedAt) reject("recordedAt", "Before the patient was admitted to the ICU");
+      if (adm.status !== "Admitted" && adm.dischargedAt instanceof Date && m.recordedAt > adm.dischargedAt) reject("recordedAt", "After the patient left the ICU");
+    },
+  },
+
+  "operations.cases": {
+    beforeSave: async (v, existing) => {
+      const m = { ...(existing ?? {}), ...v } as RecordValues;
+      if (m.schedule && (v.schedule !== undefined || v.patient !== undefined)) {
+        const booking = await M("ot", "schedule").findById(m.schedule).select("code patient").lean<Doc>();
+        if (!booking) reject("schedule", "OT booking not found");
+        if (String(booking.patient) !== String(m.patient)) reject("schedule", `${booking.code} is for a different patient`);
+      }
+      if (m.status === "Completed" && m.performedAt instanceof Date && m.performedAt.getTime() > Date.now() + 3_600_000) reject("performedAt", "A completed operation cannot be in the future");
+    },
+    // The OT booking follows the operation's progress.
+    afterSave: async (doc) => {
+      const status = doc.status === "Completed" ? "Completed" : doc.status === "In Progress" ? "In Progress" : null;
+      if (doc.schedule && status) await M("ot", "schedule").updateOne({ _id: doc.schedule, status: { $ne: "Cancelled" } }, { $set: { status } });
     },
   },
 

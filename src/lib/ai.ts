@@ -42,7 +42,7 @@ function modelNames(): string[] {
 /** One LangChain chat model per configured Gemini model, main model first. */
 function chatModels(opts: { temperature?: number; maxOutputTokens?: number; json?: boolean } = {}): ChatGoogleGenerativeAI[] {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new ApiError(503, "AI is not configured. Set GEMINI_API_KEY.");
+  if (!apiKey) throw new ApiError(503, "AI is not configured. Ask your administrator to add the AI API key.");
   return modelNames().map(
     (model) =>
       new ChatGoogleGenerativeAI({

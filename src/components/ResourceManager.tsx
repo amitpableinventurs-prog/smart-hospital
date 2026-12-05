@@ -7,7 +7,7 @@ import { useApiQuery } from "@/lib/useApi";
 import { formatDateTime, formatValue } from "@/lib/format";
 import type { FieldDef, ModuleDef, ResourceDef } from "@/lib/modules";
 import { RecordFields, clientValidate, initialRefLabels, initialValues, toPayload, type FormValues } from "./RecordForm";
-import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Modal, Pagination, Spinner, cx, inputClass, Kbd, omitKey, statusTone, useDebounced, useHotkeys, useToast } from "./ui";
+import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Modal, Pagination, Spinner, cx, inputClass, Kbd, focusFirstInvalid, omitKey, statusTone, useDebounced, useHotkeys, useToast } from "./ui";
 
 type Row = Record<string, unknown> & { id: string; code?: string | null; updatedAt?: string };
 
@@ -205,6 +205,7 @@ export function RecordModal({ resource, base, record, onClose, onSaved }: { reso
     setErrors(clientErrors);
     if (Object.keys(clientErrors).length) {
       setFormError("Please correct the highlighted fields.");
+      focusFirstInvalid(document.querySelector<HTMLElement>('[role="dialog"]'));
       return;
     }
     setSaving(true);
@@ -214,7 +215,10 @@ export function RecordModal({ resource, base, record, onClose, onSaved }: { reso
         : await api<Row>(base, { method: "POST", body: toPayload(resource, values) });
       onSaved(record ? `${resource.singular} updated` : `${resource.singular} created${data.code ? ` (${data.code})` : ""}`, data);
     } catch (err) {
-      if (err instanceof ApiClientError && err.fields) setErrors(err.fields);
+      if (err instanceof ApiClientError && err.fields) {
+        setErrors(err.fields);
+        focusFirstInvalid(document.querySelector<HTMLElement>('[role="dialog"]'));
+      }
       setFormError((err as Error).message);
       setSaving(false);
     }
@@ -241,10 +245,8 @@ export function RecordModal({ resource, base, record, onClose, onSaved }: { reso
           errors={errors}
           refLabels={refLabels}
           disabled={saving}
-          onChange={(name, v) => {
-            setValues((s) => ({ ...s, [name]: v }));
-            if (errors[name]) setErrors((e) => omitKey(e, name));
-          }}
+          onChange={(name, v) => setValues((s) => ({ ...s, [name]: v }))}
+          onValidate={(name, error) => setErrors((e) => (error ? (e[name] === error ? e : { ...e, [name]: error }) : name in e ? omitKey(e, name) : e))}
         />
         <button type="submit" className="hidden" />
       </form>

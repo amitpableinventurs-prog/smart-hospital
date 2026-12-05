@@ -1,7 +1,8 @@
 import bcrypt from "bcryptjs";
 import { ApiError, handle, ok, readJson, clientIp } from "@/lib/api";
 import { logActivity } from "@/lib/audit";
-import { SESSION_COOKIE, SESSION_TTL_SECONDS, signSession } from "@/lib/auth";
+import { signSession } from "@/lib/auth";
+import { setSessionCookie } from "@/lib/session-cookie";
 import { connectDB } from "@/lib/db";
 import { isValidEmail } from "@/lib/validation";
 import { User } from "@/models/User";
@@ -61,24 +62,6 @@ export const POST = handle(async (req) => {
 
   const token = await signSession({ sub: actor.id, role: user.role, tv: user.tokenVersion ?? 0 });
   const res = ok({ name: user.name, role: user.role, redirectTo: user.role === "super_admin" ? "/super-admin" : "/dashboard" });
-  res.cookies.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: secureCookie(req),
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-  });
+  setSessionCookie(res, req, token);
   return res;
 });
-
-/**
- * Secure cookies only travel over HTTPS. Hospital workstations open the app on
- * plain http://server-pc:3010 over the LAN, so mark the cookie Secure only when
- * the request really came over HTTPS (directly or through the HTTPS proxy).
- * COOKIE_SECURE=1 / 0 forces it either way.
- */
-function secureCookie(req: Request) {
-  const forced = process.env.COOKIE_SECURE;
-  if (forced === "1" || forced === "0") return forced === "1";
-  return new URL(req.url).protocol === "https:" || req.headers.get("x-forwarded-proto")?.split(",")[0].trim() === "https";
-}

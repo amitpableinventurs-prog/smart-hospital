@@ -274,8 +274,8 @@ export function BillView({ id }: { id: string }) {
       {dialog?.kind === "discount" && (
         <FormModal title="Bill discount" description={`Gross after line discounts ${formatMoney(r2(b.grossAmount - b.lineDiscount))}`} onClose={() => setDialog(null)}
           fields={[
-            { name: "discount", label: "Discount (₹)", type: "number", min: 0, defaultValue: b.billDiscount ? String(b.billDiscount) : "" },
-            { name: "discountReason", label: "Reason", type: "textarea", maxLength: 300, defaultValue: b.discountReason ?? "" },
+            { name: "discount", label: "Discount (₹)", type: "number", min: 0, max: r2(b.grossAmount - b.lineDiscount), hint: `Up to ${formatMoney(r2(b.grossAmount - b.lineDiscount))}. 0 removes the bill discount.`, defaultValue: b.billDiscount ? String(b.billDiscount) : "" },
+            { name: "discountReason", label: "Reason", type: "textarea", maxLength: 300, minLength: 3, requiredWhen: (v) => Number(v.discount) > 0, hint: "Required when giving a discount (at least 3 characters)", defaultValue: b.discountReason ?? "" },
             { name: "discountApprovedBy", label: "Approved by", maxLength: 80, defaultValue: b.discountApprovedBy ?? "" },
           ]}
           onSubmit={(v) => patch({ discount: numOrUndefined(v.discount) ?? 0, discountReason: v.discountReason, discountApprovedBy: v.discountApprovedBy }, "Discount updated")} />
@@ -307,7 +307,9 @@ function AddChargesModal({ bill, onSubmit, onClose }: { bill: Bill; onSubmit: (b
   const needsReason = lines.some((l) => Number(l.discountPct) > 0) && !bill.discountReason;
   async function submit() {
     if (!lines.length) return setError("Add at least one charge");
-    if (needsReason && discountReason.trim().length < 3) return setError("Enter the reason for the discount");
+    const badLine = lines.find((l) => l.discountPct.trim() !== "" && !(Number(l.discountPct) >= 0 && Number(l.discountPct) <= 100));
+    if (badLine) return setError(`${badLine.name}: discount must be 0–100%`);
+    if (needsReason && discountReason.trim().length < 3) return setError("Enter the reason for the discount (at least 3 characters)");
     setBusy(true);
     setError(null);
     try {
@@ -338,13 +340,13 @@ function EditLineModal({ bill, line, onSubmit, onClose }: { bill: Bill; line: Bi
   if (line.kind !== "Package") fields.push({ name: "qty", label: "Quantity", type: "number", min: 0.01, required: true, defaultValue: String(line.qty) });
   if (line.rateEditable) fields.push({ name: "rate", label: "Rate", type: "number", min: 0, required: true, defaultValue: String(line.rate) });
   if (line.kind !== "Package") fields.push({ name: "discountPct", label: "Discount %", type: "number", min: 0, max: 100, defaultValue: line.discountPct ? String(line.discountPct) : "" });
-  if (!bill.discountReason) fields.push({ name: "discountReason", label: "Discount reason", maxLength: 300, hint: "Needed when giving a discount", wide: true });
+  if (!bill.discountReason && line.kind !== "Package") fields.push({ name: "discountReason", label: "Discount reason", maxLength: 300, minLength: 3, requiredWhen: (v) => Number(v.discountPct) > 0, hint: "Required when giving a discount (at least 3 characters)", wide: true });
   const body = (v: ModalValues) => {
     const out: Record<string, unknown> = {};
     if ("qty" in v && Number(v.qty) !== line.qty) out.qty = Number(v.qty);
     if ("rate" in v && Number(v.rate) !== line.rate) out.rate = Number(v.rate);
     if ("discountPct" in v && (numOrUndefined(v.discountPct) ?? 0) !== (line.discountPct ?? 0)) out.discountPct = numOrUndefined(v.discountPct) ?? 0;
-    if (v.discountReason) out.discountReason = v.discountReason;
+    if (String(v.discountReason ?? "").trim()) out.discountReason = String(v.discountReason).trim();
     return out;
   };
   return <FormModal title={`Edit ${line.name}`} size="lg" onClose={onClose} fields={fields} onSubmit={(v) => onSubmit(body(v))} />;

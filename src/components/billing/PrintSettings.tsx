@@ -39,7 +39,8 @@ export function PrintSettings() {
 
 function PrintSettingsForm({ data, reload }: { data: Data; reload: () => void }) {
   const toast = useToast();
-  const [v, setV] = useState<BillPrintSettings>(data.settings);
+  // Over the defaults, so every input is controlled even if the server sent an older shape.
+  const [v, setV] = useState<BillPrintSettings>(() => ({ ...DEFAULT_PRINT_SETTINGS, ...data.settings }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -47,7 +48,7 @@ function PrintSettingsForm({ data, reload }: { data: Data; reload: () => void })
     setV((s) => ({ ...s, [k]: value }));
     if (errors[k]) setErrors((x) => omitKey(x, k));
   };
-  const dirty = JSON.stringify(v) !== JSON.stringify(data.settings);
+  const dirty = JSON.stringify(v) !== JSON.stringify({ ...DEFAULT_PRINT_SETTINGS, ...data.settings });
 
   async function pick(file?: File) {
     if (fileRef.current) fileRef.current.value = "";
@@ -161,8 +162,11 @@ function PrintSettingsForm({ data, reload }: { data: Data; reload: () => void })
         </Card>
 
         <Card>
-          <CardHeader title="Letterhead & text" description={`Name, address, phone and GSTIN come from the hospital's branding${data.hospital.name ? ` (${data.hospital.name})` : ""}.`} />
+          <CardHeader title="Letterhead & text" description="Address, phone and GSTIN come from the hospital's branding." />
           <div className="space-y-4 p-5 pt-0">
+            <Field label="Hospital name on bills" htmlFor="ps-name" error={errors.hospitalName} hint={data.hospital.name ? `Blank uses “${data.hospital.name}”` : "Blank uses the name in branding"}>
+              <input id="ps-name" value={v.hospitalName} maxLength={120} onChange={(e) => set("hospitalName", e.target.value)} className={inputClass} placeholder={data.hospital.name} />
+            </Field>
             <Field label="Line under the name" htmlFor="ps-note" error={errors.headerNote} hint="e.g. NABH accredited · 24×7 emergency & trauma care">
               <input id="ps-note" value={v.headerNote} maxLength={120} onChange={(e) => set("headerNote", e.target.value)} className={inputClass} />
             </Field>
@@ -179,7 +183,7 @@ function PrintSettingsForm({ data, reload }: { data: Data; reload: () => void })
             </div>
             <div className="space-y-2">
               <Toggle checked={v.showReceipts} onChange={(x) => set("showReceipts", x)} label="Show payments received" hint="Receipt numbers, modes and dates under the charges" />
-              <Toggle checked={v.showStamp} onChange={(x) => set("showStamp", x)} label="Show status stamp" hint="PAID, PART PAID, PROVISIONAL or CANCELLED beside the total" />
+              <Toggle checked={v.showStamp} onChange={(x) => set("showStamp", x)} label="Mark cancelled bills" hint="Prints a CANCELLED stamp on a cancelled bill. Paid / unpaid is never stamped." />
             </div>
           </div>
         </Card>

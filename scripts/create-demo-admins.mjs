@@ -19,6 +19,9 @@ if (!MONGODB_URI) {
 const ACCOUNTS = [
   ["Patients Admin", "patients", ["patients"]],
   ["OPD/IPD Admin", "opd", ["opd_ipd"]],
+  ["OT Admin", "ot", ["ot"]],
+  ["ICU Admin", "icu", ["icu"]],
+  ["Operations Admin", "surgery", ["operations"]],
   ["Doctors Admin", "doctors", ["doctors"]],
   ["Clinic Admin", "clinic", ["clinic", "patients"]],
   ["Nursing Admin", "nursing", ["nursing"]],
@@ -31,7 +34,9 @@ const ACCOUNTS = [
   ["Blood Bank Admin", "bloodbank", ["blood_bank"]],
   ["Pharmacy Admin", "pharmacy", ["pharmacy"]],
   ["Marketing Admin", "marketing", ["marketing"]],
+  ["Accounts Admin", "accounts", ["accounts"]],
   ["Reports Admin", "reports", ["reports"]],
+  ["ABDM Admin", "abdm", ["abdm"]],
   ["Front Desk (combined)", "frontdesk", ["patients", "opd_ipd", "doctors", "billing"]],
   ["Medical Store (combined)", "store", ["pharmacy", "inventory", "reports"]],
 ];

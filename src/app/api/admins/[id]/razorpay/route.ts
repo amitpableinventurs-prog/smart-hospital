@@ -1,5 +1,5 @@
 import { ApiError, handle, ok, readJson } from "@/lib/api";
-import { getAccount, removeAccount, saveAccount, serializeAccount } from "@/lib/razorpay";
+import { getAccount, parseProvider, removeAccount, saveAccount, serializeAccount } from "@/lib/razorpay";
 import { requireUser } from "@/lib/session";
 import { isObjectId } from "@/lib/validation";
 import { User } from "@/models/User";
@@ -12,18 +12,21 @@ async function adminId(params: Ctx["params"]) {
   return id;
 }
 
-/** Super admin views / sets / removes an admin's own Razorpay account. */
-export const GET = handle<Ctx>(async (_req, { params }) => {
+const providerOf = (req: Request) => parseProvider(new URL(req.url).searchParams.get("provider"));
+
+/** Super admin views / sets / removes an admin's own gateway account (?provider=razorpay|cashfree). */
+export const GET = handle<Ctx>(async (req, { params }) => {
   await requireUser({ superAdmin: true });
-  return ok(serializeAccount(await getAccount(await adminId(params))));
+  const provider = providerOf(req);
+  return ok(serializeAccount(await getAccount(await adminId(params), provider), provider));
 });
 
 export const PUT = handle<Ctx>(async (req, { params }) => {
   const me = await requireUser({ superAdmin: true });
-  return ok(await saveAccount(await adminId(params), await readJson(req), me, req));
+  return ok(await saveAccount(await adminId(params), providerOf(req), await readJson(req), me, req));
 });
 
 export const DELETE = handle<Ctx>(async (req, { params }) => {
   const me = await requireUser({ superAdmin: true });
-  return ok(await removeAccount(await adminId(params), me, req));
+  return ok(await removeAccount(await adminId(params), providerOf(req), me, req));
 });

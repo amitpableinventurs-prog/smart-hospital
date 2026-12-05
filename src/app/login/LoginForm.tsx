@@ -3,6 +3,7 @@
 import { Lock, Mail } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { PasswordInput } from "@/components/PasswordInput";
 import { Alert, Button, inputClass } from "@/components/ui";
 import { api } from "@/lib/client";
 
@@ -45,7 +46,7 @@ export function LoginForm({ next }: { next?: string }) {
         <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-slate-700">Password</label>
         <div className="relative">
           <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
-          <input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputClass} py-2.5 pl-9`} placeholder="••••••••" />
+          <PasswordInput id="password" autoComplete="current-password" value={password} onChange={setPassword} className="py-2.5 pl-9" placeholder="••••••••" />
         </div>
       </div>
       <Button type="submit" loading={loading} className="w-full py-2.5 shadow-md shadow-brand-600/25">

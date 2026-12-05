@@ -39,8 +39,7 @@ export function LicenceLock({ licence, user }: { licence: LicenceView; user: { n
 
   async function signOut() {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
-    router.replace("/login");
-    router.refresh();
+    window.location.replace("/login");
   }
 
   return (

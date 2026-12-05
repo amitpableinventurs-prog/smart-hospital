@@ -1,7 +1,10 @@
 import bcrypt from "bcryptjs";
+import { after } from "next/server";
 import { ApiError, handle, ok, readJson } from "@/lib/api";
 import { logActivity } from "@/lib/audit";
-import { SESSION_COOKIE, SESSION_TTL_SECONDS, signSession } from "@/lib/auth";
+import { signSession } from "@/lib/auth";
+import { setSessionCookie } from "@/lib/session-cookie";
+import { passwordChangedMail, sendMail } from "@/lib/mail";
 import { requireUser } from "@/lib/session";
 import { validatePassword } from "@/lib/validation";
 import { User } from "@/models/User";
@@ -26,9 +29,9 @@ export const POST = handle(async (req) => {
   await user.save();
   await logActivity({ req, user: me, action: "password_change", module: "system", summary: "Changed own password" });
 
+  // A security notice by email, after the response (the password itself is not sent: the user chose it).
+  after(() => sendMail(passwordChangedMail({ name: me.name, email: me.email, at: new Date() })));
   const res = ok({ changed: true });
-  res.cookies.set(SESSION_COOKIE, await signSession({ sub: me.id, role: me.role, tv: user.tokenVersion }), {
-    httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: SESSION_TTL_SECONDS,
-  });
+  setSessionCookie(res, req, await signSession({ sub: me.id, role: me.role, tv: user.tokenVersion }));
   return res;
 });

@@ -84,7 +84,8 @@ export function parseAdminProfile(body: Record<string, unknown>, partial: boolea
   }
   if (!partial || "phone" in body) {
     const phone = typeof body.phone === "string" ? body.phone.trim() : "";
-    if (phone && !PHONE_RE.test(phone)) errors.phone = "Enter a valid phone number";
+    if (!phone) errors.phone = "Enter the admin's phone number";
+    else if (!PHONE_RE.test(phone)) errors.phone = "Enter a valid phone number";
     else values.phone = phone;
   }
   return { values, errors };

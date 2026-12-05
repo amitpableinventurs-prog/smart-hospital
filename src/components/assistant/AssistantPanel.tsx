@@ -169,7 +169,7 @@ export function AssistantPanel({ modules }: { modules: ModuleKey[] }) {
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold leading-tight">AI Assistant</p>
-              <p className="truncate text-[11px] leading-tight text-brand-100">Gemini · uses the system&apos;s APIs with your access</p>
+              <p className="truncate text-[11px] leading-tight text-brand-100">Uses the system&apos;s APIs with your access</p>
             </div>
             <button onClick={reset} title="New conversation" aria-label="New conversation" className="rounded-lg p-1.5 text-brand-100 hover:bg-white/10 hover:text-white">
               <Plus className="size-4" />
@@ -183,7 +183,7 @@ export function AssistantPanel({ modules }: { modules: ModuleKey[] }) {
             {configured === false && (
               <div className="flex gap-2 rounded-xl bg-amber-50 p-3 text-amber-800 ring-1 ring-amber-600/20">
                 <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-                <p>The AI assistant is not set up. Ask your administrator to add a Gemini API key (GEMINI_API_KEY) to the server configuration.</p>
+                <p>The AI assistant is not set up. Ask your administrator to add the AI API key to the server configuration.</p>
               </div>
             )}
 

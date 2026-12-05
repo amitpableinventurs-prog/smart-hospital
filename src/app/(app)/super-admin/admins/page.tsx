@@ -4,8 +4,9 @@ import { Search, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { AdminStatus, type AdminRow } from "@/components/AdminStatus";
+import { PasswordInput } from "@/components/PasswordInput";
 import { ModulePicker } from "@/components/ModulePicker";
-import { Alert, Badge, Button, Card, EmptyState, ErrorState, Field, Modal, PageHeader, Pagination, Spinner, cx, errorRing, inputClass, omitKey, useDebounced, useToast } from "@/components/ui";
+import { Alert, Badge, Button, Card, EmptyState, ErrorState, Field, Kbd, Modal, PageHeader, Pagination, Spinner, cx, errorRing, inputClass, omitKey, useDebounced, useToast } from "@/components/ui";
 import { ApiClientError, api, qs } from "@/lib/client";
 import { useApiQuery } from "@/lib/useApi";
 import { formatDateTime, timeAgo } from "@/lib/format";
@@ -30,13 +31,13 @@ export default function AdminsPage() {
       <PageHeader
         title="Admins & Access"
         description="Create admins, allocate the modules they manage, and control their access."
-        actions={<Button onClick={() => setCreating(true)}><UserPlus className="size-4" /> New admin</Button>}
+        actions={<Button onClick={() => setCreating(true)}><UserPlus className="size-4" /> New admin <Kbd>F2</Kbd></Button>}
       />
       <Card>
         <div className="flex flex-col gap-3 border-b border-slate-100 p-4 md:flex-row">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
-            <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search by name, email or phone…" className={cx(inputClass, "pl-9")} aria-label="Search admins" />
+            <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search by name, email or phone…  (F3)" className={cx(inputClass, "pl-9")} aria-label="Search admins" />
           </div>
           <select value={moduleFilter} onChange={(e) => { setModuleFilter(e.target.value); setPage(1); }} className={cx(inputClass, "md:w-52")} aria-label="Filter by module">
             <option value="">All modules</option>
@@ -117,6 +118,7 @@ function CreateAdminModal({ onClose, onCreated }: { onClose: () => void; onCreat
     const errs: Record<string, string> = {};
     if (form.name.trim().length < 2) errs.name = "Enter the admin's full name";
     if (!isValidEmail(form.email)) errs.email = "Enter a valid email address";
+    if (!form.phone.trim()) errs.phone = "Enter the admin's phone number";
     const pw = validatePassword(form.password);
     if (pw) errs.password = pw;
     if (modules.length === 0) errs.modules = "Select at least one module";
@@ -126,8 +128,8 @@ function CreateAdminModal({ onClose, onCreated }: { onClose: () => void; onCreat
 
     setSaving(true);
     try {
-      await api("/api/admins", { method: "POST", body: { ...form, modules } });
-      toast(`Admin ${form.name.trim()} created`);
+      const { data } = await api<{ emailed: boolean; emailNote: string | null }>("/api/admins", { method: "POST", body: { ...form, modules } });
+      toast(data.emailed ? `Admin ${form.name.trim()} created. Sign-in details emailed to ${form.email.trim()}.` : `Admin ${form.name.trim()} created. ${data.emailNote ?? "Email not sent"}: share the password yourself.`, data.emailed ? undefined : "error");
       onCreated();
     } catch (err) {
       if (err instanceof ApiClientError && err.fields) setErrors(err.fields);
@@ -159,11 +161,11 @@ function CreateAdminModal({ onClose, onCreated }: { onClose: () => void; onCreat
           <Field label="Email (sign-in ID)" htmlFor="a-email" required error={errors.email}>
             <input id="a-email" type="email" value={form.email} onChange={set("email")} className={cx(inputClass, errorRing(errors.email))} autoComplete="off" />
           </Field>
-          <Field label="Phone" htmlFor="a-phone" error={errors.phone}>
+          <Field label="Phone" htmlFor="a-phone" required error={errors.phone}>
             <input id="a-phone" type="tel" value={form.phone} onChange={set("phone")} className={cx(inputClass, errorRing(errors.phone))} />
           </Field>
-          <Field label="Initial password" htmlFor="a-pw" required error={errors.password} hint={`At least ${PASSWORD_MIN} characters with letters and numbers. Share it securely.`}>
-            <input id="a-pw" type="password" value={form.password} onChange={set("password")} className={cx(inputClass, errorRing(errors.password))} autoComplete="new-password" />
+          <Field label="Initial password" htmlFor="a-pw" required error={errors.password} hint={`At least ${PASSWORD_MIN} characters with letters and numbers. It is emailed to the admin with the sign-in link.`}>
+            <PasswordInput id="a-pw" value={form.password} onChange={(password) => { setForm((f) => ({ ...f, password })); if (errors.password) setErrors((e) => omitKey(e, "password")); }} onGenerate={() => {}} className={errorRing(errors.password)} autoComplete="new-password" />
           </Field>
         </div>
         <ModulePicker value={modules} onChange={(m) => { setModules(m); if (errors.modules) setErrors((e) => omitKey(e, "modules")); }} error={errors.modules} disabled={saving} />

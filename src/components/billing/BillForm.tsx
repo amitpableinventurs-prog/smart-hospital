@@ -10,7 +10,7 @@ import { formatDate, formatMoney } from "@/lib/format";
 import { BILL_TYPES, PAYER_TYPES, RATE_PLANS } from "@/lib/modules";
 import { useApiQuery } from "@/lib/useApi";
 import { RefSelect, type RefOption } from "../RecordForm";
-import { Alert, Badge, Button, Card, CardHeader, Field, Kbd, Spinner, cx, errorRing, inputClass, omitKey, useHotkeys, useToast } from "../ui";
+import { Alert, Badge, Button, Card, CardHeader, Field, Kbd, Spinner, cx, errorRing, focusFirstInvalid, inputClass, omitKey, useHotkeys, useToast } from "../ui";
 import { ChargePicker, linesPayload, previewTotals, type DraftLine } from "./ChargePicker";
 import { ShiftNotice, SplitsEditor, emptySplit, splitsPayload, splitsTotal, type SplitDraft } from "./Receipts";
 import type { Bill, DeptDue } from "./types";
@@ -41,6 +41,9 @@ export function BillForm({ initialPatient }: { initialPatient?: RefOption }) {
   const [admission, setAdmission] = useState("");
   const [doctor, setDoctor] = useState("");
   const [department, setDepartment] = useState("");
+  // "Other" in the drop-down: the department is typed in instead.
+  const [deptOther, setDeptOther] = useState(false);
+  const departments = useApiQuery<string[]>("/api/billing/departments").data;
   const [payerType, setPayerType] = useState("Self");
   const [payer, setPayer] = useState({ corporate: "", insuranceProvider: "", policyNo: "", tpaName: "", authNo: "", payerLimit: "" });
   const [ratePlan, setRatePlan] = useState("General");
@@ -58,11 +61,15 @@ export function BillForm({ initialPatient }: { initialPatient?: RefOption }) {
   const [saving, setSaving] = useState(false);
 
   const clear = (k: string) => errors[k] && setErrors((e) => omitKey(e, k));
+  /** Line errors come back as "lines" or "lines.<n>"; any change to the charges clears them all. */
+  const clearLines = () => setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== "lines" && !k.startsWith("lines."))));
   const plan = payerType === "Corporate" ? "Corporate" : payerType === "Insurance" ? "Insurance" : ratePlan;
   const adm = c?.admissions.find((a) => a.id === admission);
   const preview = previewTotals(lines, Number(discount) || 0);
   const lineDiscounts = lines.some((l) => Number(l.discountPct) > 0);
   const needsReason = (Number(discount) || 0) > 0 || lineDiscounts;
+  // The most a bill discount can be: the charges after their own line discounts.
+  const discountable = r2(preview.totals.grossAmount - preview.totals.lineDiscount);
   const collectKind = billType === "IPD" && !finalize ? "Advance" : "Payment";
 
   function pickPatient(id: string) {
@@ -79,11 +86,21 @@ export function BillForm({ initialPatient }: { initialPatient?: RefOption }) {
     if (payerType === "Corporate" && !payer.corporate) errs.corporate = "Select the corporate / credit party";
     if (payerType === "Insurance" && !payer.insuranceProvider) errs.insuranceProvider = "Select the insurance company";
     if (payerType === "Insurance" && !payer.policyNo.trim()) errs.policyNo = "Enter the policy / card number";
-    if (needsReason && discountReason.trim().length < 3) errs.discountReason = "Enter the reason for the discount";
+    if (deptOther && !department.trim()) errs.department = "Type the department name, or choose one from the list";
+    const d = discount.trim() === "" ? 0 : Number(discount);
+    if (!Number.isFinite(d) || d < 0) errs.discount = "Enter a valid discount (₹0 or more)";
+    else if (d > 0 && lines.length === 0) errs.discount = "Add the charges before giving a bill discount";
+    else if (d > discountable) errs.discount = `Discount cannot be more than ${formatMoney(discountable)} (charges after line discounts)`;
+    const badLine = lines.find((l) => l.discountPct.trim() !== "" && !(Number(l.discountPct) >= 0 && Number(l.discountPct) <= 100));
+    if (badLine) errs.lines = `${badLine.name}: discount must be 0–100%`;
+    if (needsReason && discountReason.trim().length < 3) errs.discountReason = "Enter the reason for the discount (at least 3 characters)";
     if (finalize && lines.length === 0) errs.lines = "Add at least one charge before finalising";
     if (collect && !(splitsTotal(splits) > 0)) errs["splits.0"] = "Enter the amount received";
     setErrors(errs);
-    if (Object.keys(errs).length) return setFormError("Please correct the highlighted fields.");
+    if (Object.keys(errs).length) {
+      setFormError("Please correct the highlighted fields.");
+      return focusFirstInvalid();
+    }
     setSaving(true);
     try {
       const { data } = await api<Bill>("/api/billing/bills", {
@@ -101,7 +118,10 @@ export function BillForm({ initialPatient }: { initialPatient?: RefOption }) {
       toast(`Bill ${data.code} ${finalize ? "finalised" : "opened"}`);
       router.push(`/billing/bills/${data.id}`);
     } catch (e) {
-      if (e instanceof ApiClientError && e.fields) setErrors(e.fields);
+      if (e instanceof ApiClientError && e.fields) {
+        setErrors(e.fields);
+        focusFirstInvalid();
+      }
       setFormError((e as Error).message);
       setSaving(false);
     }
@@ -152,7 +172,11 @@ export function BillForm({ initialPatient }: { initialPatient?: RefOption }) {
                     </Field>
                   ) : (
                     <Field label="OPD visit" htmlFor="bill-visit" error={errors.visit} hint="Visits of the last 30 days">
-                      <select id="bill-visit" value={visit} onChange={(e) => setVisit(e.target.value)} className={inputClass}>
+                      <select id="bill-visit" value={visit} onChange={(e) => {
+                        setVisit(e.target.value);
+                        const v = c.visits.find((x) => x.id === e.target.value);
+                        if (v?.department && !department && !deptOther) setDepartment(v.department);
+                      }} className={inputClass}>
                         <option value="">None</option>
                         {c.visits.map((v) => <option key={v.id} value={v.id}>{v.code} · {formatDate(v.date)}{v.department ? ` · ${v.department}` : ""}{v.doctor ? ` · ${v.doctor.label}` : ""}</option>)}
                       </select>
@@ -161,8 +185,28 @@ export function BillForm({ initialPatient }: { initialPatient?: RefOption }) {
                   <Field label="Consultant" htmlFor="bill-doctor" error={errors.doctor} hint="Defaults to the visit / admission doctor">
                     <RefSelect id="bill-doctor" field={doctorRef} value={doctor} className={inputClass} onChange={setDoctor} />
                   </Field>
-                  <Field label="Department" htmlFor="bill-department">
-                    <input id="bill-department" maxLength={60} value={department} onChange={(e) => setDepartment(e.target.value)} className={inputClass} />
+                  <Field label="Department" htmlFor="bill-department" error={errors.department} hint={department || deptOther ? undefined : "Blank uses the visit's department or the consultant's speciality"}>
+                    <div className="flex gap-2">
+                      <select
+                        id="bill-department"
+                        value={deptOther ? "Other" : department}
+                        onChange={(e) => {
+                          const other = e.target.value === "Other";
+                          setDeptOther(other);
+                          setDepartment(other ? "" : e.target.value);
+                          clear("department");
+                        }}
+                        className={cx(inputClass, errorRing(errors.department))}
+                      >
+                        <option value="">{departments ? "Select department…" : "Loading…"}</option>
+                        {/* A department filled in from the visit stays selectable even before the list loads. */}
+                        {department && !deptOther && !departments?.includes(department) && <option value={department}>{department}</option>}
+                        {departments?.map((d) => <option key={d} value={d}>{d}</option>)}
+                      </select>
+                      {deptOther && (
+                        <input aria-label="Department name" autoFocus maxLength={60} value={department} placeholder="Department name" onChange={(e) => { setDepartment(e.target.value); clear("department"); }} className={cx(inputClass, errorRing(errors.department))} />
+                      )}
+                    </div>
                   </Field>
                   {(c.previousDue > 0 || c.deptDues.length > 0) && (
                     <div className="sm:col-span-2">
@@ -180,18 +224,29 @@ export function BillForm({ initialPatient }: { initialPatient?: RefOption }) {
           <Card>
             <CardHeader title="Charges" description={`Priced at the ${plan} rate plan. The server re-prices every charge from the masters.`} />
             <div className="p-5">
-              <ChargePicker lines={lines} onChange={(l) => { setLines(l); clear("lines"); }} plan={plan} billType={billType} stayDays={adm?.days} error={lineError} />
+              <ChargePicker lines={lines} onChange={(l) => { setLines(l); clearLines(); if (!l.some((x) => Number(x.discountPct) > 0) && !(Number(discount) > 0)) clear("discountReason"); }} plan={plan} billType={billType} stayDays={adm?.days} error={lineError} />
             </div>
           </Card>
 
           <Card>
             <CardHeader title="Discount & notes" />
             <div className="grid gap-4 p-5 sm:grid-cols-3">
-              <Field label="Bill discount (₹)" htmlFor="bill-discount" error={errors.discount}>
-                <input id="bill-discount" type="number" min={0} step="any" value={discount} onChange={(e) => { setDiscount(e.target.value); clear("discount"); }} className={cx(inputClass, errorRing(errors.discount))} />
+              <Field label="Bill discount (₹)" htmlFor="bill-discount" error={errors.discount} hint={lines.length && !errors.discount ? `Up to ${formatMoney(discountable)}` : undefined}>
+                <input id="bill-discount" type="number" min={0} max={discountable || undefined} step="any" value={discount} aria-invalid={!!errors.discount}
+                  onChange={(e) => {
+                    setDiscount(e.target.value);
+                    clear("discount");
+                    if (!(Number(e.target.value) > 0) && !lineDiscounts) clear("discountReason");
+                  }}
+                  className={cx(inputClass, errorRing(errors.discount))} />
               </Field>
-              <Field label="Discount reason" htmlFor="bill-discountReason" required={needsReason} error={errors.discountReason} className="sm:col-span-2">
-                <input id="bill-discountReason" maxLength={300} value={discountReason} onChange={(e) => { setDiscountReason(e.target.value); clear("discountReason"); }} className={cx(inputClass, errorRing(errors.discountReason))} />
+              <Field label="Discount reason" htmlFor="bill-discountReason" required={needsReason} error={needsReason ? errors.discountReason : undefined}
+                hint={needsReason && !errors.discountReason ? "Required because this bill has a discount" : undefined} className="sm:col-span-2">
+                <input id="bill-discountReason" maxLength={300} value={discountReason} aria-invalid={needsReason && !!errors.discountReason}
+                  placeholder={needsReason ? "e.g. Staff family, senior citizen, approved by MS" : "Only needed when giving a discount"}
+                  onChange={(e) => { setDiscountReason(e.target.value); clear("discountReason"); }}
+                  onBlur={() => needsReason && discountReason.trim().length < 3 && setErrors((x) => ({ ...x, discountReason: "Enter the reason for the discount (at least 3 characters)" }))}
+                  className={cx(inputClass, errorRing(needsReason ? errors.discountReason : undefined))} />
               </Field>
               <Field label="Discount approved by" htmlFor="bill-discountApprovedBy">
                 <input id="bill-discountApprovedBy" maxLength={80} value={discountApprovedBy} onChange={(e) => setDiscountApprovedBy(e.target.value)} className={inputClass} />

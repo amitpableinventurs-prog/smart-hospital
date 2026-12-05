@@ -1,8 +1,8 @@
 "use client";
 
-import { BadgeCheck, Download, IdCard, KeyRound, ShieldCheck, UserPlus } from "lucide-react";
+import { BadgeCheck, Clock, Download, IdCard, KeyRound, RotateCw, ShieldCheck, UserPlus } from "lucide-react";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { ApiClientError, api } from "@/lib/client";
 import { ABHA_LOGIN_METHODS, type AbhaFlowView, type AbhaLoginMethod, type AbhaProfileView } from "@/lib/abdm/shared";
 import { formatDate } from "@/lib/format";
@@ -14,8 +14,16 @@ type Mode = "verify" | "create";
  * Verify an existing ABHA (OTP) or create one with Aadhaar OTP.
  * - With `patientId`, the verified ABHA is linked to that patient.
  * - With `onUse`, the verified profile is handed back (e.g. to prefill registration).
- * Aadhaar numbers and OTPs are sent to the server once and never kept in the browser state after use.
+ * Aadhaar numbers and OTPs are never stored on the server. The number typed in stays in this dialog
+ * only until it closes, so an OTP can be resent and a timed-out session restarted without retyping.
+ * The desk session slides: every step extends it, and it warns 2 minutes before it would end.
  */
+
+/** ABDM refuses an OTP resend within about a minute of the last one. */
+const RESEND_AFTER_S = 60;
+const WARN_BEFORE_S = 120;
+
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.max(0, s) % 60).padStart(2, "0")}`;
 export function AbhaWizard({
   open,
   onClose,
@@ -46,6 +54,55 @@ export function AbhaWizard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // Deadlines in this browser's clock, from the seconds the server sends with each step.
+  const [deadline, setDeadline] = useState<{ session: number; otp: number | null; sent: number } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  const sessionLeft = deadline ? Math.round((deadline.session - now) / 1000) : null;
+  const otpLeft = deadline?.otp != null ? Math.round((deadline.otp - now) / 1000) : null;
+  const resendIn = deadline ? RESEND_AFTER_S - Math.round((now - deadline.sent) / 1000) : 0;
+
+  /** The server forgot the flow (30 min idle): back to the first screen, keeping what was typed. */
+  const expired = useCallback(() => {
+    setFlow(null);
+    setDeadline(null);
+    setOtp("");
+    setSuggestions(null);
+    setErrors({});
+    setError("The ABHA session timed out after 30 minutes without activity. What you entered is kept: send a new OTP to continue.");
+  }, []);
+
+  // A one-second clock for the countdowns; it also ends the session on time when nobody clicks anything.
+  useEffect(() => {
+    if (!open || !deadline) return;
+    const t = setInterval(() => {
+      const n = Date.now();
+      setNow(n);
+      if (n >= deadline.session) expired();
+    }, 1000);
+    return () => clearInterval(t);
+  }, [open, deadline, expired]);
+
+  function track(f: AbhaFlowView, otpSent: boolean) {
+    const t = Date.now();
+    setNow(t);
+    setDeadline((d) => ({ session: t + f.expiresIn * 1000, otp: f.otpExpiresIn != null ? t + f.otpExpiresIn * 1000 : null, sent: otpSent || !d ? t : d.sent }));
+  }
+
+  const isExpiry = (e: unknown) => e instanceof ApiClientError && e.status === 404 && e.fields?.session === "expired";
+
+  /** "Keep working": touches the flow so the server extends it. */
+  async function keepAlive() {
+    if (!flow) return;
+    try {
+      const { data } = await api<AbhaFlowView>("/api/abdm/abha", { method: "POST", body: { action: "state", flowId: flow.id } });
+      setFlow({ ...data, message: flow.message });
+      track(data, false);
+    } catch (e) {
+      if (isExpiry(e)) expired();
+      else setError((e as Error).message);
+    }
+  }
 
   function reset(next: Mode = mode) {
     setMode(next);
@@ -58,6 +115,7 @@ export function AbhaWizard({
     setSuggestions(null);
     setError(null);
     setErrors({});
+    setDeadline(null);
   }
 
   function close() {
@@ -73,8 +131,10 @@ export function AbhaWizard({
       const { data } = await api<AbhaFlowView>("/api/abdm/abha", { method: "POST", body: { ...body, flowId: flow?.id } });
       setFlow(data);
       setOtp("");
+      track(data, /otp$/.test(String(body.action)));
       after?.(data);
     } catch (e) {
+      if (isExpiry(e)) return expired();
       if (e instanceof ApiClientError && e.fields) setErrors(e.fields);
       setError((e as Error).message);
     } finally {
@@ -103,6 +163,7 @@ export function AbhaWizard({
       a.download = `ABHA-${flow.profile?.abhaNumber ?? "card"}.${data.type === "application/pdf" ? "pdf" : data.type === "image/jpeg" ? "jpg" : "png"}`;
       a.click();
     } catch (e) {
+      if (isExpiry(e)) return expired();
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -118,6 +179,7 @@ export function AbhaWizard({
       onLinked?.();
       close();
     } catch (e) {
+      if (isExpiry(e)) return expired();
       setError((e as Error).message);
       setBusy(false);
     }
@@ -127,6 +189,31 @@ export function AbhaWizard({
   const profile = flow?.profile ?? null;
   const done = !!profile?.abhaNumber && (flow?.step === "verified" || flow?.step === "enrolled");
   const enrolPending = flow?.kind === "enrol" && done && (flow.mobileVerificationNeeded || flow.needsAddress);
+
+  /** Sends the same OTP request again (a new OTP; the old one stops working). */
+  const resend = () =>
+    flow?.step === "mobile-otp-sent" ? step({ action: "mobile-otp" })
+    : flow?.kind === "enrol" ? step({ action: "enrol-otp", aadhaar: value })
+    : step({ action: "login-otp", method, value });
+
+  const otpTimer = otpLeft !== null && (
+    <div className="flex items-center justify-between gap-3 text-xs">
+      <span className={cx("inline-flex items-center gap-1.5", otpLeft > 60 ? "text-slate-500" : otpLeft > 0 ? "text-amber-700" : "font-medium text-red-600")}>
+        <Clock className="size-3.5" aria-hidden />
+        {otpLeft > 0 ? <>OTP valid for <span className="font-mono tabular-nums">{mmss(otpLeft)}</span></> : "OTP expired. Send a new one."}
+      </span>
+      <Button variant="ghost" className="px-2 py-1 text-xs text-brand-700" disabled={busy || (otpLeft > 0 && resendIn > 0)} onClick={resend}>
+        <RotateCw className="size-3.5" /> {otpLeft > 0 && resendIn > 0 ? `Resend in ${resendIn}s` : "Resend OTP"}
+      </Button>
+    </div>
+  );
+
+  const sessionWarning = sessionLeft !== null && sessionLeft > 0 && sessionLeft <= WARN_BEFORE_S && (
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900 ring-1 ring-inset ring-amber-200" role="alert">
+      <span>The ABHA session ends in <span className="font-mono tabular-nums">{mmss(sessionLeft)}</span> without activity.</span>
+      <Button variant="secondary" className="shrink-0" onClick={keepAlive}>Keep working</Button>
+    </div>
+  );
 
   let body: React.ReactNode;
   let footer: React.ReactNode = <Button variant="secondary" onClick={close}>Cancel</Button>;
@@ -187,6 +274,7 @@ export function AbhaWizard({
             <Field label="OTP" htmlFor={`${ids}-o`} error={errors.otp} required>
               <input id={`${ids}-o`} className={cx(inputClass, "tracking-[0.4em]", errorRing(errors.otp))} inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={otp} onChange={(e) => setOtp(e.target.value)} />
             </Field>
+            {otpTimer}
             {flow?.kind === "enrol" && (
               <Field label="Patient's mobile number" htmlFor={`${ids}-mo`} hint="Used for ABHA communication. If it differs from the Aadhaar mobile, it is verified next." error={errors.mobile} required>
                 <input id={`${ids}-mo`} className={cx(inputClass, errorRing(errors.mobile))} inputMode="tel" maxLength={10} value={mobile} onChange={(e) => setMobile(e.target.value)} />
@@ -203,12 +291,12 @@ export function AbhaWizard({
           <Button
             loading={busy}
             disabled={mode === "create" ? !consent || !value.trim() : !value.trim()}
-            onClick={() => (mode === "create" ? step({ action: "enrol-otp", aadhaar: value }, () => setValue("")) : step({ action: "login-otp", method, value }))}
+            onClick={() => (mode === "create" ? step({ action: "enrol-otp", aadhaar: value }) : step({ action: "login-otp", method, value }))}
           >
             <KeyRound className="size-4" /> Send OTP
           </Button>
         ) : (
-          <Button loading={busy} disabled={!otp.trim()} onClick={() => (flow?.kind === "enrol" ? step({ action: "enrol-verify", otp, mobile }) : step({ action: "login-verify", otp }))}>
+          <Button loading={busy} disabled={!otp.trim() || otpLeft === 0} onClick={() => (flow?.kind === "enrol" ? step({ action: "enrol-verify", otp, mobile }) : step({ action: "login-verify", otp }))}>
             Verify OTP
           </Button>
         )}
@@ -240,12 +328,13 @@ export function AbhaWizard({
         <Field label="OTP sent to the mobile number" htmlFor={`${ids}-mo2`} error={errors.otp} required>
           <input id={`${ids}-mo2`} className={cx(inputClass, "tracking-[0.4em]")} inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={otp} onChange={(e) => setOtp(e.target.value)} />
         </Field>
+        {otpTimer}
       </div>
     );
     footer = (
       <>
         <Button variant="secondary" onClick={close} disabled={busy}>Cancel</Button>
-        <Button loading={busy} disabled={!otp.trim()} onClick={() => step({ action: "mobile-verify", otp })}>Verify mobile</Button>
+        <Button loading={busy} disabled={!otp.trim() || otpLeft === 0} onClick={() => step({ action: "mobile-verify", otp })}>Verify mobile</Button>
       </>
     );
   } else if (profile) {
@@ -305,7 +394,10 @@ export function AbhaWizard({
 
   return (
     <Modal open={open} onClose={close} title="ABHA — Ayushman Bharat Health Account" description={patientName ? `For ${patientName}` : "Verify the patient's ABHA or create one"} footer={footer}>
-      {body}
+      <div className="space-y-4">
+        {sessionWarning}
+        {body}
+      </div>
     </Modal>
   );
 }

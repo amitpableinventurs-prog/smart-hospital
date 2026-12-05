@@ -8,6 +8,7 @@ import { moduleName } from "@/components/ActivityFeed";
 import { ActivityLogView } from "@/components/ActivityLogView";
 import { AdminStatus, type AdminRow } from "@/components/AdminStatus";
 import { ModulePicker } from "@/components/ModulePicker";
+import { PasswordInput } from "@/components/PasswordInput";
 import { GatewaySettingsCard } from "@/components/payments/GatewaySettings";
 import { Alert, Button, Card, CardHeader, ConfirmDialog, EmptyState, ErrorState, Field, Modal, Spinner, cx, errorRing, inputClass, useToast } from "@/components/ui";
 import { ApiClientError, api } from "@/lib/client";
@@ -74,6 +75,7 @@ export default function AdminDetailPage() {
     e.preventDefault();
     const errs: Record<string, string> = {};
     if (name.trim().length < 2) errs.name = "Enter the admin's full name";
+    if (!phone.trim()) errs.phone = "Enter the admin's phone number";
     if (modules.length === 0) errs.modules = "Select at least one module";
     setErrors(errs);
     if (Object.keys(errs).length) return;
@@ -136,7 +138,7 @@ export default function AdminDetailPage() {
               <Field label="Full name" htmlFor="d-name" required error={errors.name}>
                 <input id="d-name" value={name} onChange={(e) => setName(e.target.value)} className={cx(inputClass, errorRing(errors.name))} maxLength={120} />
               </Field>
-              <Field label="Phone" htmlFor="d-phone" error={errors.phone}>
+              <Field label="Phone" htmlFor="d-phone" required error={errors.phone}>
                 <input id="d-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} className={cx(inputClass, errorRing(errors.phone))} />
               </Field>
             </div>
@@ -191,6 +193,8 @@ export default function AdminDetailPage() {
 
       <GatewaySettingsCard url={`/api/admins/${id}/razorpay`} className="mt-6" title="Razorpay account"
         description={`Online payments ${admin.name} collects in their modules go to this account. Leave it empty to use the hospital account (if shared). They can also manage it themselves under Account.`} />
+      <GatewaySettingsCard url={`/api/admins/${id}/razorpay`} provider="cashfree" className="mt-6" title="Cashfree account"
+        description={`Cashfree instead of Razorpay for ${admin.name}. Only one of the two is on at a time.`} />
 
       <h2 className="mb-3 mt-8 text-lg font-semibold text-slate-900">Activity history</h2>
       <ActivityLogView actor={id} />
@@ -206,7 +210,7 @@ export default function AdminDetailPage() {
         onConfirm={toggleActive}
         onClose={() => setConfirmToggle(false)}
       />
-      {resetOpen && <ResetPasswordModal adminId={id} adminName={admin.name} onClose={() => setResetOpen(false)} onDone={() => { setResetOpen(false); toast("Password reset. The admin's sessions were signed out."); }} />}
+      {resetOpen && <ResetPasswordModal adminId={id} adminName={admin.name} onClose={() => setResetOpen(false)} onDone={(message) => { setResetOpen(false); toast(message); }} />}
     </>
   );
 }
@@ -221,7 +225,7 @@ function Stat({ label, value, sub, wide }: { label: string; value: React.ReactNo
   );
 }
 
-function ResetPasswordModal({ adminId, adminName, onClose, onDone }: { adminId: string; adminName: string; onClose: () => void; onDone: () => void }) {
+function ResetPasswordModal({ adminId, adminName, onClose, onDone }: { adminId: string; adminName: string; onClose: () => void; onDone: (message: string) => void }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -235,8 +239,8 @@ function ResetPasswordModal({ adminId, adminName, onClose, onDone }: { adminId: 
     setSaving(true);
     setError(null);
     try {
-      await api(`/api/admins/${adminId}/password`, { method: "POST", body: { password } });
-      onDone();
+      const { data } = await api<{ emailed: boolean; emailNote: string | null }>(`/api/admins/${adminId}/password`, { method: "POST", body: { password } });
+      onDone(data.emailed ? "Password reset and emailed to the admin. Their sessions were signed out." : `Password reset; their sessions were signed out. ${data.emailNote ?? "Email not sent"}: share the password yourself.`);
     } catch (err) {
       setError((err as Error).message);
       setSaving(false);
@@ -249,16 +253,16 @@ function ResetPasswordModal({ adminId, adminName, onClose, onDone }: { adminId: 
       onClose={onClose}
       size="md"
       title="Reset password"
-      description={`Set a new password for ${adminName}. They will be signed out everywhere.`}
+      description={`Set a new password for ${adminName}. It is emailed to them, and they are signed out everywhere.`}
       footer={<><Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button><Button onClick={() => submit()} loading={saving}>Reset password</Button></>}
     >
       <form onSubmit={submit} noValidate className="space-y-4">
         {error && <Alert>{error}</Alert>}
         <Field label="New password" htmlFor="r-pw" required hint={`At least ${PASSWORD_MIN} characters with letters and numbers.`}>
-          <input id="r-pw" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputClass} />
+          <PasswordInput id="r-pw" autoComplete="new-password" value={password} onChange={setPassword} onGenerate={setConfirm} />
         </Field>
         <Field label="Confirm password" htmlFor="r-pw2" required>
-          <input id="r-pw2" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputClass} />
+          <PasswordInput id="r-pw2" autoComplete="new-password" value={confirm} onChange={setConfirm} />
         </Field>
         <button type="submit" className="hidden" />
       </form>

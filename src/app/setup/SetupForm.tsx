@@ -3,6 +3,7 @@
 import { Check, Copy, Gift, KeyRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { PasswordInput } from "@/components/PasswordInput";
 import { Alert, Button, Field, cx, errorRing, inputClass } from "@/components/ui";
 import { ApiClientError, api } from "@/lib/client";
 
@@ -114,7 +115,9 @@ export function SetupForm({ needsAdmin, controlUrl }: { needsAdmin: boolean; con
           <p className="-mt-3 text-xs text-slate-500">This account is the super admin of this hospital: it creates the other staff logins and assigns their modules.</p>
           {input("name", "Name", "admin.name", { required: true })}
           {input("email", "Email", "admin.email", { required: true, type: "email", autoComplete: "username" })}
-          {input("password", "Password", "admin.password", { required: true, type: "password", autoComplete: "new-password", hint: "At least 8 characters" })}
+          <Field label="Password" htmlFor="password" required error={errors["admin.password"]} hint="At least 8 characters with letters and numbers. Generate copies it: keep it safe.">
+            <PasswordInput id="password" autoComplete="new-password" value={v.password} onChange={(password) => setV((s) => ({ ...s, password }))} onGenerate={() => {}} className={errorRing(errors["admin.password"])} />
+          </Field>
         </>
       )}
       <Button type="submit" loading={busy} disabled={!canSubmit} className="w-full py-2.5">{busy ? (mode === "key" ? "Activating…" : "Starting trial…") : mode === "key" ? "Activate" : "Start free trial"}</Button>

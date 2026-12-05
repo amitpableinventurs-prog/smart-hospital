@@ -432,11 +432,24 @@ export async function reprocess(body: Record<string, unknown>, user: SessionUser
   if (to.getTime() - from.getTime() > 61 * DAY) fail({ to: "Re-apply at most 62 days at a time" });
 
   const match = await staffByPin();
-  const punches = await BiometricPunch.find({ punchAt: { $gte: from, $lt: new Date(to.getTime() + DAY) } }).select("pin punchAt staff workDate").lean();
+  const punches = await BiometricPunch.find({ punchAt: { $gte: from, $lt: new Date(to.getTime() + DAY) } }).select("pin punchAt staff workDate source").lean();
+  // Face kiosk punches name the employee themselves: only their attendance day is worked out again.
+  const kioskStaffIds = [...new Set(punches.filter((p) => p.source === "Kiosk" && p.staff).map((p) => String(p.staff)))];
+  const kioskStaff = new Map(
+    (kioskStaffIds.length ? await Staff().find({ _id: { $in: kioskStaffIds } }).select("code fullName shift").populate({ path: "shift", select: "startTime endTime graceMinutes" }).lean<Doc[]>() : []).map((s) => [String(s._id), s])
+  );
   const ops: mongoose.AnyBulkWriteOperation[] = [];
   const pairs: { staff: Types.ObjectId; date: Date }[] = [];
   let rematched = 0;
   for (const p of punches) {
+    if (p.source === "Kiosk") {
+      const s = kioskStaff.get(String(p.staff));
+      if (!s) continue;
+      const workDate = workDateOf(p.punchAt, s);
+      ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: { workDate } } } });
+      pairs.push({ staff: s._id, date: workDate });
+      continue;
+    }
     const m = match(p.pin);
     const workDate = workDateOf(p.punchAt, m.staff);
     if (String(m.staff?._id ?? "") !== String(p.staff ?? "")) rematched++;
@@ -457,4 +470,56 @@ export async function reprocess(body: Record<string, unknown>, user: SessionUser
     summary: `Re-applied biometric punches ${dayKey(from)} to ${dayKey(to)}: ${punches.length} punch(es), ${rematched} re-matched, ${applied} day(s) updated, ${skipped} kept as they were`,
   });
   return { punches: punches.length, rematched, applied, skipped, unmatched: punches.length - pairs.length };
+}
+
+/* ======================= face kiosk punches ======================= */
+
+/**
+ * "Now" as wall-clock time, the convention punches are stored in (see models/biometric.ts).
+ * Kiosk punches take the server's clock, not the kiosk's: BIOMETRIC_TIMEZONE hours from UTC,
+ * India (+5.5) when it is not set.
+ */
+export function wallNow() {
+  const raw = process.env.BIOMETRIC_TIMEZONE?.trim();
+  const tz = raw && /^-?\d{1,2}(\.\d+)?$/.test(raw) && Math.abs(Number(raw)) <= 14 ? Number(raw) : 5.5;
+  const d = new Date(Date.now() + tz * 3_600_000);
+  d.setUTCMilliseconds(0);
+  return d;
+}
+
+/**
+ * Record a punch from a face kiosk for an employee it recognised, and update that day's
+ * attendance. Returns the day so far (first punch, count) and why it did not apply, if so.
+ */
+export async function recordKioskPunch(staffId: Types.ObjectId, kiosk: { id: Types.ObjectId; name: string }, now: Date, distance: number, repeatMs: number) {
+  const staff = await Staff().findById(staffId).select("code fullName shift").populate({ path: "shift", select: "startTime endTime graceMinutes" }).lean<Doc>();
+  if (!staff) throw new ApiError(404, "Employee not found");
+  // Someone still standing in front of the kiosk is recognised again and again: one punch per window.
+  const recent = await BiometricPunch.findOne({ staff: staff._id, punchAt: { $gte: new Date(now.getTime() - repeatMs), $lte: now } }).sort({ punchAt: -1 }).select("punchAt").lean();
+  const at = recent?.punchAt ?? now;
+  const workDate = workDateOf(at, staff);
+  // Kiosk punches carry the employee's record id in place of a machine user ID.
+  const pin = String(staff._id).toUpperCase();
+  const res = recent ? { upsertedCount: 0 } : await BiometricPunch.updateOne(
+    { pin, punchAt: at },
+    {
+      $setOnInsert: {
+        pin, punchAt: at, workDate, staff: staff._id, staffName: String(staff.fullName), staffCode: (staff.code as string | undefined) ?? undefined,
+        kiosk: kiosk.id, deviceName: kiosk.name, verifyMode: "Face", source: "Kiosk", faceDistance: Math.round(distance * 1000) / 1000,
+      },
+    },
+    { upsert: true }
+  );
+  if (res.upsertedCount) await applyDays([{ staff: staff._id, date: workDate }]);
+  const day = await BiometricPunch.find({ staff: staff._id, workDate }).sort({ punchAt: 1 }).select("punchAt note").lean();
+  const mine = day.find((p) => p.punchAt.getTime() === at.getTime());
+  return {
+    staffName: String(staff.fullName),
+    staffCode: (staff.code as string | undefined) ?? null,
+    time: hhmm(at),
+    firstIn: day.length ? hhmm(day[0].punchAt) : hhmm(at),
+    punches: day.length,
+    note: mine?.note ?? null,
+    inserted: res.upsertedCount > 0,
+  };
 }

@@ -4,7 +4,8 @@ import { tripAction } from "./ambulance";
 import { ApiError, escapeRegex, pagination, parsePaging } from "./api";
 import { addPayment } from "./laboratory";
 import { receivePayment } from "./pharmacy";
-import { accountById, accountFor, rzp, signatureValid, type ResolvedAccount } from "./razorpay";
+import { cashfreePayments, createCashfreeOrder, type CfPayment } from "./cashfree";
+import { PROVIDER_NAME, accountById, accountFor, rzp, signatureValid, type ResolvedAccount } from "./razorpay";
 import { canAccess, type SessionUser } from "./session";
 import { isObjectId } from "./validation";
 import { Trip } from "@/models/ambulance";
@@ -76,18 +77,28 @@ function target(kind: unknown) {
   return { kind: kind as PayTargetKind, ...TARGETS[kind as PayTargetKind] };
 }
 
-/** Razorpay's method → the hospital's payment modes. */
+/** Gateway payment method (Razorpay method or Cashfree payment_group) → the hospital's payment modes. */
 function modeOf(method: string | undefined) {
-  if (method === "upi") return "UPI";
-  if (method === "card" || method === "emi") return "Card";
+  const m = (method ?? "").toLowerCase();
+  if (m === "upi") return "UPI";
+  if (m === "card" || m === "emi" || m.includes("card") || m.includes("emi")) return "Card";
   return "Bank Transfer";
+}
+
+/** A completed gateway payment, whichever gateway took it. */
+interface Captured {
+  id: string;
+  amount: number;
+  method?: string;
 }
 
 /* ======================= checkout ======================= */
 
 export async function gatewayFor(user: SessionUser) {
   const a = await accountFor(user);
-  return a ? { enabled: true, source: a.scope, label: a.label, keyId: a.keyId, mode: a.mode } : { enabled: false, source: null, label: null, keyId: null, mode: null };
+  return a
+    ? { enabled: true, provider: a.provider, source: a.scope, label: a.label, keyId: a.keyId, mode: a.mode }
+    : { enabled: false, provider: null, source: null, label: null, keyId: null, mode: null };
 }
 
 interface RzpOrder {
@@ -114,7 +125,7 @@ export async function createOrder(body: Record<string, unknown>, user: SessionUs
   if (!canAccess(user, t.module)) throw new ApiError(403, "You are not assigned to this module.");
 
   const account = await accountFor(user);
-  if (!account) throw new ApiError(409, "Online payments are not set up for your login. Add your Razorpay keys under Account → Razorpay, or ask the super admin.");
+  if (!account) throw new ApiError(409, "Online payments are not set up for your login. Add your gateway keys under Account, or ask the super admin.");
 
   const info = await t.due(id);
   const amount = r2(Number(body.amount));
@@ -122,6 +133,7 @@ export async function createOrder(body: Record<string, unknown>, user: SessionUs
   if (!(amount >= 1 && amount <= info.due)) throw new ApiError(422, "Check the amount", { amount: `Enter an amount between 1 and ${info.due}` });
 
   const txnId = new mongoose.Types.ObjectId();
+  if (account.provider === "cashfree") return createCashfreeCheckout(txnId, account, t, id, info, amount, body, user);
   const order = await rzp<RzpOrder>(account.credentials(), "POST", "/orders", {
     amount: Math.round(amount * 100),
     currency: "INR",
@@ -137,6 +149,7 @@ export async function createOrder(body: Record<string, unknown>, user: SessionUs
   });
 
   return {
+    provider: "razorpay" as const,
     txnId: String(txn._id),
     keyId: account.keyId,
     orderId: order.id,
@@ -145,6 +158,39 @@ export async function createOrder(body: Record<string, unknown>, user: SessionUs
     name: account.displayName,
     description: info.description,
     prefill: { name: info.payer.name ?? "", contact: info.payer.contact ?? "" },
+    mode: account.mode,
+    accountLabel: account.label,
+  };
+}
+
+/**
+ * Cashfree: an order with the patient's mobile (Cashfree requires one), whose payment_session_id
+ * opens the checkout in the browser. Our transaction id is the Cashfree order_id.
+ */
+async function createCashfreeCheckout(txnId: mongoose.Types.ObjectId, account: ResolvedAccount, t: ReturnType<typeof target>, id: string, info: Due, amount: number, body: Record<string, unknown>, user: SessionUser) {
+  const phone = String(body.phone || info.payer.contact || "").replace(/\D/g, "").slice(-10);
+  if (phone.length !== 10) throw new ApiError(422, "Cashfree needs the patient's mobile number", { phone: "Enter the patient's 10-digit mobile number" });
+  const orderId = `HMS_${String(txnId)}`;
+  const order = await createCashfreeOrder(account.credentials(), {
+    orderId,
+    amount,
+    customer: { id: `P${phone}`, name: info.payer.name, phone },
+    note: `${info.description} · collected by ${user.name}`,
+  });
+  const txn = await GatewayTxn.create({
+    _id: txnId, provider: "cashfree",
+    account: account.id, accountScope: account.scope, accountLabel: account.label, keyId: account.keyId, mode: account.mode,
+    targetKind: t.kind, targetId: id, targetCode: info.code, module: t.module, payerName: info.payer.name,
+    amount, currency: "INR", orderId: order.order_id, createdBy: user.id, createdByName: user.name,
+  });
+  return {
+    provider: "cashfree" as const,
+    txnId: String(txn._id),
+    orderId: order.order_id,
+    paymentSessionId: order.payment_session_id,
+    environment: account.mode === "live" ? ("production" as const) : ("sandbox" as const),
+    amount,
+    description: info.description,
     mode: account.mode,
     accountLabel: account.label,
   };
@@ -168,7 +214,11 @@ async function applyCaptured(txnId: unknown, payment: RzpPayment, account: Resol
     payment = await rzp<RzpPayment>(account.credentials(), "POST", `/payments/${payment.id}/capture`, { amount: payment.amount, currency: payment.currency });
   }
   if (payment.status !== "captured") throw new ApiError(409, `Payment is ${payment.status} at Razorpay`);
+  return applyPayment(txnId, { id: payment.id, amount: r2(payment.amount / 100), method: payment.method }, "razorpay", user, req);
+}
 
+async function applyPayment(txnId: unknown, payment: Captured, provider: "razorpay" | "cashfree", user: SessionUser, req: Request) {
+  const name = PROVIDER_NAME[provider];
   const claimed = await GatewayTxn.findOneAndUpdate(
     { _id: txnId, status: { $in: ["Created", "Failed", "Unapplied"] } },
     { $set: { status: "Applying", paymentId: payment.id, method: payment.method, error: undefined } },
@@ -180,13 +230,13 @@ async function applyCaptured(txnId: unknown, payment: RzpPayment, account: Resol
     throw new ApiError(409, "This payment is already being recorded");
   }
 
-  const amount = r2(payment.amount / 100);
+  const amount = payment.amount;
   try {
-    await TARGETS[claimed.targetKind as PayTargetKind].apply(String(claimed.targetId), { amount, mode: modeOf(payment.method), reference: `Razorpay ${payment.id}` }, user, req);
+    await TARGETS[claimed.targetKind as PayTargetKind].apply(String(claimed.targetId), { amount, mode: modeOf(payment.method), reference: `${name} ${payment.id}` }, user, req);
   } catch (e) {
     const message = e instanceof ApiError && e.fields ? Object.values(e.fields)[0] : (e as Error).message;
-    await GatewayTxn.updateOne({ _id: claimed._id }, { $set: { status: "Unapplied", error: `Paid at Razorpay but not recorded: ${message}` } });
-    throw new ApiError(409, `₹${amount} was received on Razorpay (${payment.id}) but could not be recorded: ${message}. It is listed under Payment Gateway for follow-up.`);
+    await GatewayTxn.updateOne({ _id: claimed._id }, { $set: { status: "Unapplied", error: `Paid at ${name} but not recorded: ${message}` } });
+    throw new ApiError(409, `₹${amount} was received on ${name} (${payment.id}) but could not be recorded: ${message}. It is listed under Payment Gateway for follow-up.`);
   }
   return GatewayTxn.findByIdAndUpdate(claimed._id, { $set: { status: "Applied", amount, appliedAt: new Date() } }, { returnDocument: "after" }).lean();
 }
@@ -194,6 +244,8 @@ async function applyCaptured(txnId: unknown, payment: RzpPayment, account: Resol
 /** Checkout success callback: { txnId, razorpay_order_id, razorpay_payment_id, razorpay_signature }. */
 export async function verifyPayment(body: Record<string, unknown>, user: SessionUser, req: Request) {
   const txn = await loadTxn(String(body.txnId ?? ""), user);
+  // Cashfree's checkout returns nothing to verify: the server asks Cashfree for the order's payments.
+  if (txn.provider === "cashfree") return syncTxn(String(txn._id), user, req);
   const orderId = String(body.razorpay_order_id ?? "");
   const paymentId = String(body.razorpay_payment_id ?? "");
   if (orderId !== txn.orderId || !/^pay_[A-Za-z0-9]+$/.test(paymentId)) throw new ApiError(400, "Payment details do not match this order");
@@ -217,6 +269,7 @@ export async function syncTxn(id: string, user: SessionUser, req: Request) {
   const txn = await loadTxn(id, user);
   if (txn.status === "Applied") return serializeTxn(txn.toObject());
   const account = await accountById(txn.account);
+  if (txn.provider === "cashfree") return syncCashfree(txn, account, user, req);
   const { items } = await rzp<{ items: RzpPayment[] }>(account.credentials(), "GET", `/orders/${txn.orderId}/payments`);
   const paid = items.find((p) => p.status === "captured") ?? items.find((p) => p.status === "authorized");
   if (paid) return serializeTxn(await applyCaptured(txn._id, paid, account, user, req));
@@ -230,10 +283,26 @@ export async function syncTxn(id: string, user: SessionUser, req: Request) {
   return serializeTxn(txn.toObject());
 }
 
+async function syncCashfree(txn: mongoose.HydratedDocument<mongoose.InferSchemaType<(typeof GatewayTxn)["schema"]>>, account: ResolvedAccount, user: SessionUser, req: Request) {
+  const payments = await cashfreePayments(account.credentials(), txn.orderId);
+  const paid = payments.find((p: CfPayment) => p.payment_status === "SUCCESS");
+  if (paid) {
+    return serializeTxn(await applyPayment(txn._id, { id: String(paid.cf_payment_id), amount: r2(Number(paid.payment_amount)), method: paid.payment_group }, "cashfree", user, req));
+  }
+  const failed = payments.find((p) => p.payment_status === "FAILED" || p.payment_status === "USER_DROPPED" || p.payment_status === "CANCELLED");
+  if (failed && txn.status === "Created") {
+    txn.status = "Failed";
+    txn.error = failed.payment_message || (failed.payment_status === "USER_DROPPED" ? "The patient closed the payment" : "Payment failed at Cashfree");
+    await txn.save();
+  }
+  return serializeTxn(txn.toObject());
+}
+
 /* ======================= listing ======================= */
 
 interface TxnLike {
   _id: unknown;
+  provider?: string | null;
   accountScope?: string | null;
   accountLabel?: string | null;
   keyId?: string | null;
@@ -264,6 +333,7 @@ export function serializeTxn(t: TxnLike | null) {
   if (!t) throw new ApiError(404, "Payment not found");
   return {
     id: String(t._id),
+    provider: t.provider === "cashfree" ? ("cashfree" as const) : ("razorpay" as const),
     account: t.accountLabel ?? "",
     accountScope: t.accountScope ?? null,
     keyId: t.keyId ?? null,

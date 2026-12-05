@@ -14,6 +14,8 @@ export async function proxy(request: NextRequest) {
   if (pathname.startsWith("/lab-report/")) return NextResponse.next();
   // Biometric attendance machines push punches here; the route accepts only approved serial numbers.
   if (pathname.startsWith("/iclock/")) return NextResponse.next();
+  // Face attendance kiosks (a tablet at the gate) open a link whose token is the credential, and load the face models.
+  if (pathname.startsWith("/kiosk/") || pathname.startsWith("/face-models/")) return NextResponse.next();
   // First-run activation of a client installation, before any account exists.
   if (pathname === "/setup") return NextResponse.next();
   // Public plans and "request a demo" on the Control Panel server.

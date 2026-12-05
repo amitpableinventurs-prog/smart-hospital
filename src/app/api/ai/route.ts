@@ -22,6 +22,7 @@ export const POST = handle(async (req) => {
   if (prompt.length > MAX_PROMPT) throw new ApiError(422, "Validation failed", { prompt: `Keep it under ${MAX_PROMPT} characters` });
   const system = typeof body.system === "string" ? body.system.slice(0, 4_000) : undefined;
 
-  const result = await generateText({ prompt, system });
-  return ok(result);
+  const { text } = await generateText({ prompt, system });
+  // The model name stays on the server.
+  return ok({ text });
 });
