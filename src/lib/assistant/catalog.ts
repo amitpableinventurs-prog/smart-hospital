@@ -155,7 +155,7 @@ export const ENDPOINTS: Endpoint[] = [
   { method: "GET", path: "/api/reports/{report}", module: "reports", summary: "report = daybook?date= · sales-register?from=&to= · stock?search=&status=low · expiry?days=90 · outstanding" },
 
   /* ---------- ABDM ---------- */
-  { method: "GET", path: "/api/abdm/status", module: "abdm", summary: "Whether ABDM is switched on" },
+  { method: "GET", path: "/api/abdm/status", summary: "Whether ABDM is switched on (any signed-in user)" },
   { method: "GET", path: "/api/abdm/shares", module: "abdm", summary: "Scan & Share queue: ?date=YYYY-MM-DD" },
   { method: "GET", path: `/api/abdm/shares/${ID}`, module: "abdm", summary: "One Scan & Share entry" },
   { method: "POST", path: `/api/abdm/shares/${ID}`, module: "abdm", summary: "{ action: 'match', patient } | { action: 'dismiss' }" },

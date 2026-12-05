@@ -3,7 +3,7 @@
 import { ArrowLeft, Plus, Scale, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { VOUCHER_TYPES } from "@/lib/accounts-shared";
 import { r2 } from "@/lib/billing-math";
 import { ApiClientError, api } from "@/lib/client";
@@ -56,6 +56,8 @@ export function VoucherForm({ voucher, initialType }: { voucher?: Voucher; initi
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Line keys come from a module counter that differs between server and browser; DOM ids must not.
+  const uid = useId();
 
   const dr = r2(lines.reduce((s, l) => s + (l.side === "Dr" ? Number(l.amount) || 0 : 0), 0));
   const cr = r2(lines.reduce((s, l) => s + (l.side === "Cr" ? Number(l.amount) || 0 : 0), 0));
@@ -148,7 +150,7 @@ export function VoucherForm({ voucher, initialType }: { voucher?: Voucher; initi
                       </select>
                     </td>
                     <td className="min-w-64 py-1.5 pr-2">
-                      <RefSelect id={`v-l-${l.key}`} field={ledgerField} value={l.ledger} initial={l.ref} onChange={(v) => update(l.key, { ledger: v })} onPick={(o) => update(l.key, { ref: o ?? undefined })} className={cx(inputClass, errorRing(errors[`entries.${i}`]))} />
+                      <RefSelect id={`${uid}-ledger-${i}`} field={ledgerField} value={l.ledger} initial={l.ref} onChange={(v) => update(l.key, { ledger: v })} onPick={(o) => update(l.key, { ref: o ?? undefined })} className={cx(inputClass, errorRing(errors[`entries.${i}`]))} />
                       {errors[`entries.${i}`] && <p className="mt-1 text-xs text-red-600">{errors[`entries.${i}`]}</p>}
                     </td>
                     {(["Dr", "Cr"] as const).map((side) => (
