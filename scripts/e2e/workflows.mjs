@@ -584,6 +584,62 @@ export async function workflows(ctx) {
   });
 
   /* ------------------------------------------------------------------ */
+  await section("HR: face kiosk → enrol → recognise → punch", async () => {
+    const hr = await login("hr");
+    const anon = new Client("kiosk");
+    // Stand-ins for face-api descriptors: one "face" is a random vector, its samples small variations of it.
+    const face = () => Array.from({ length: 128 }, () => Math.random() * 0.2 - 0.1);
+    const near = (v, d = 0.015) => v.map((x) => x + (Math.random() * 2 - 1) * d);
+    const staff = must(await hr.get("/api/m/hr/staff?limit=50&status=Active"), "staff");
+    const person = staff[staff.length - 1];
+    const k = must(await hr.post("/api/hr/biometric/kiosks", { name: `E2E kiosk ${RUN}`, location: "Gate" }), "kiosk");
+    check(/^[A-Za-z0-9_-]{20,}$/.test(k.token ?? ""), "kiosk gets an unguessable link token", k.token);
+    let r = await anon.get(`/api/public/kiosk/${k.token}`);
+    check(r.ok && r.data.name === k.name, "kiosk link opens without signing in", r.error);
+    r = await anon.get("/api/public/kiosk/not-a-real-kiosk-token-0000");
+    check(r.status === 404, "unknown kiosk link is 404", `${r.status}`);
+    r = await anon.get("/api/hr/biometric/faces");
+    check(r.status === 401, "enrolment API needs a session", `${r.status}`);
+
+    const base = face();
+    r = await hr.post("/api/hr/biometric/faces", { staffId: person.id, descriptors: [near(base), near(base)] });
+    check(r.status === 422, "enrolment needs at least 3 samples", `${r.status}`);
+    r = await hr.post("/api/hr/biometric/faces", { staffId: person.id, descriptors: [near(base), near(base), face()] });
+    check(r.status === 422, "samples of different faces are refused", `${r.status}`);
+    r = await hr.post("/api/hr/biometric/faces", { staffId: person.id, descriptors: [near(base), near(base), near(base)] });
+    check(r.ok && r.data.samples === 3, "face enrolled", r.error);
+    const other = staff.find((s) => s.id !== person.id);
+    if (other) {
+      r = await hr.post("/api/hr/biometric/faces", { staffId: other.id, descriptors: [near(base), near(base), near(base)] });
+      check(r.status === 422 && /already enrolled/.test(r.error), "the same face cannot be enrolled for a second employee", `${r.status} ${r.error}`);
+    }
+
+    r = await anon.post(`/api/public/kiosk/${k.token}`, { descriptor: near(base, 0.02) });
+    check(r.ok && r.data.matched && r.data.staffName === person.fullName, "kiosk recognises the enrolled employee and records a punch", JSON.stringify(r.data ?? r.error));
+    const time = r.data?.time;
+    r = await anon.post(`/api/public/kiosk/${k.token}`, { descriptor: near(base, 0.02) });
+    check(r.ok && r.data.matched && r.data.inserted === false && r.data.time === time, "standing there again within a minute does not add a second punch", JSON.stringify(r.data ?? r.error));
+    r = await anon.post(`/api/public/kiosk/${k.token}`, { descriptor: face() });
+    check(r.ok && r.data.matched === false, "an unknown face is not matched", JSON.stringify(r.data ?? r.error));
+    r = await anon.post(`/api/public/kiosk/${k.token}`, { descriptor: [1, 2, 3] });
+    check(r.status === 400, "malformed face data is refused", `${r.status}`);
+    // Kiosk punches are stamped in local wall-clock time (India unless BIOMETRIC_TIMEZONE says otherwise).
+    const localDay = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+    r = await hr.get(`/api/hr/biometric/punches?date=${localDay}&search=${encodeURIComponent(person.fullName)}`);
+    check(r.ok && r.data.some((p) => p.source === "Kiosk" && p.device === k.name), "the kiosk punch is in the punch log", r.error);
+
+    r = await hr.post("/api/hr/biometric/kiosks", { id: k.id, name: k.name, newLink: true });
+    check(r.ok && r.data.token !== k.token, "a new link can be issued", r.error);
+    r = await anon.get(`/api/public/kiosk/${k.token}`);
+    check(r.status === 404, "the old link stops working", `${r.status}`);
+    r = await hr.post("/api/hr/biometric/kiosks", { id: k.id, name: k.name, status: "Disabled" });
+    const disabled = await anon.get(`/api/public/kiosk/${r.data?.token}`);
+    check(disabled.status === 403, "a disabled kiosk is refused", `${disabled.status}`);
+    r = await hr.del(`/api/hr/biometric/faces?staffId=${person.id}`);
+    check(r.ok, "enrolled face removed", r.error);
+  });
+
+  /* ------------------------------------------------------------------ */
   await section("Inventory: stock entry → department issue → write-off", async () => {
     const inv = await login("inventory");
     const store = (await inv.get("/api/m/inventory/stores?limit=20")).data.find((s) => s.storeType === "Main Store") ?? (await first(inv, "/api/m/inventory/stores?limit=1"));

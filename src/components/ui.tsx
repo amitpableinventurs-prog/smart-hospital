@@ -389,7 +389,14 @@ type Scope = { seq: number; ref: { current: Bindings } };
  * recently enabled screen wins, and an open Modal hides the screens behind it (useHotkeyLayer).
  * Keys no screen handles fall back to defaults that work everywhere (see fallbackHotkey).
  */
-const hotkeys = { seq: 0, scopes: new Set<Scope>(), layers: [] as number[], installed: false };
+type Registry = { seq: number; scopes: Set<Scope>; layers: number[]; installed: boolean; handle: (e: KeyboardEvent) => void };
+// One registry per page, kept on window: when this file is reloaded during development (or bundled
+// twice), a second copy would otherwise add its own listener, and the stale one, whose screens have
+// all unregistered, would take every key first and leave the screen's own keys unanswered.
+const hotkeys: Registry = ((typeof window !== "undefined" ? ((window as unknown as { __hotkeys?: Registry }).__hotkeys ??= { seq: 0, scopes: new Set(), layers: [], installed: false, handle: () => {} }) : null) ??
+  { seq: 0, scopes: new Set(), layers: [], installed: false, handle: () => {} });
+// The single listener always calls the newest handler.
+hotkeys.handle = (e) => onHotkey(e);
 
 function onHotkey(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing) return;
@@ -410,7 +417,7 @@ function onHotkey(e: KeyboardEvent) {
 function installHotkeys() {
   if (hotkeys.installed || typeof window === "undefined") return;
   hotkeys.installed = true;
-  window.addEventListener("keydown", onHotkey);
+  window.addEventListener("keydown", (e) => hotkeys.handle(e));
 }
 
 /** Label of a combo as shown in a <Kbd> hint: "ctrl+s" -> "Ctrl+S", "F2" -> "F2". */

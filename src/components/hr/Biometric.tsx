@@ -6,9 +6,10 @@ import { api, qs } from "@/lib/client";
 import { timeAgo } from "@/lib/format";
 import { useApiQuery } from "@/lib/useApi";
 import { FormModal } from "../FormModal";
+import { FaceAttendance } from "./FaceAttendance";
 import { Alert, Badge, Button, Card, CardHeader, EmptyState, ErrorState, Pagination, Spinner, StatCard, cx, inputClass, useDebounced, useToast } from "../ui";
 
-/* Biometric machines (ADMS push), their punches, log-file import and re-apply. */
+/* Biometric machines (ADMS push), face kiosks, their punches, log-file import and re-apply. */
 
 interface Device {
   id: string;
@@ -71,6 +72,7 @@ export function BiometricAttendance() {
         </div>
       )}
       {q.error && !data ? <ErrorState message={q.error} onRetry={q.reload} /> : !data ? <Spinner label="Loading machines…" /> : <Devices data={data} onChanged={reloadAll} />}
+      <FaceAttendance refresh={refresh} onChanged={reloadAll} />
       <PunchLog refresh={refresh} onChanged={reloadAll} />
     </div>
   );
@@ -84,7 +86,10 @@ function Devices({ data, onChanged }: { data: DevicesData; onChanged: () => void
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const host = typeof window !== "undefined" ? window.location.hostname : "";
-  const port = typeof window !== "undefined" ? window.location.port || (window.location.protocol === "https:" ? "443" : "80") : "";
+  const https = typeof window !== "undefined" && window.location.protocol === "https:";
+  const port = typeof window !== "undefined" ? window.location.port || (https ? "443" : "80") : "";
+  const isAddress = host === "localhost" || /^[\d.]+$/.test(host) || host.includes(":");
+  const code = "rounded bg-white px-1.5 py-0.5 font-mono text-slate-900 ring-1 ring-slate-200";
 
   async function setStatus(d: Device, status: "Active" | "Disabled") {
     setBusy(d.id);
@@ -110,9 +115,13 @@ function Devices({ data, onChanged }: { data: DevicesData; onChanged: () => void
       <div className="border-b border-slate-100 bg-slate-50/60 px-5 py-3 text-sm text-slate-600">
         <p className="font-medium text-slate-800">Connect a machine</p>
         <p className="mt-1">
-          On the machine open <b>Menu → Comm → Cloud Server Setting</b> (eSSL: <b>ADMS</b>), turn <i>Domain name</i> and <i>HTTPS</i> off, and enter server address{" "}
-          <code className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-900 ring-1 ring-slate-200">{host === "localhost" ? "this computer's LAN IP" : host}</code> and port{" "}
-          <code className="rounded bg-white px-1.5 py-0.5 font-mono text-slate-900 ring-1 ring-slate-200">{port}</code>. It then appears below as <i>Pending</i> — approve it to accept its punches.
+          On the machine open <b>Menu → Comm. → Cloud Server Setting</b> (eSSL: <b>ADMS</b>) and set: server address{" "}
+          <code className={code}>{host === "localhost" ? "this computer's LAN IP" : host}</code>, port <code className={code}>{port}</code>
+          {https && <> (or 80 if the machine has no HTTPS option)</>}, <i>Enable Domain Name</i> <code className={code}>{isAddress ? "OFF" : "ON"}</code>
+          {https && <>, <i>HTTPS</i> <code className={code}>ON</code></>}. The machine then sends every punch here on its own; a new machine appears below as <i>Pending</i> until you approve it.
+        </p>
+        <p className="mt-1 text-xs text-slate-500">
+          Works with eSSL and ZKTeco models that have ADMS / Cloud Server (most current fingerprint and face models). The fingerprint or face stays on the machine; only the user ID and punch time reach the ERP.
         </p>
         <p className="mt-1 text-xs text-slate-500">
           Set each employee&apos;s <b>Biometric ID</b> (HR → Employees) to their user ID on the machine. The machine&apos;s own clock is used as-is
@@ -265,9 +274,9 @@ function PunchLog({ refresh, onChanged }: { refresh: number; onChanged: () => vo
                     ) : (
                       <span className="text-amber-800">Unknown</span>
                     )}
-                    <div className="font-mono text-xs text-slate-500">Machine ID {p.pin}</div>
+                    {p.source !== "Kiosk" && <div className="font-mono text-xs text-slate-500">Machine ID {p.pin}</div>}
                   </td>
-                  <td className="px-3 py-2 text-slate-700">{p.source === "Import" ? <Badge tone="slate">Imported file</Badge> : p.device ?? "—"}</td>
+                  <td className="px-3 py-2 text-slate-700">{p.source === "Import" ? <Badge tone="slate">Imported file</Badge> : p.device ?? "—"}{p.source === "Kiosk" && <div className="text-xs text-slate-500">Face kiosk</div>}</td>
                   <td className="px-3 py-2 text-xs text-slate-600">{[p.verifyMode, p.state].filter(Boolean).join(" · ") || "—"}</td>
                   <td className="px-3 py-2 text-xs">{p.note ? <span className="text-amber-800">{p.note}</span> : <span className="inline-flex items-center gap-1 text-emerald-700"><Check className="size-3.5" /> Applied</span>}</td>
                 </tr>

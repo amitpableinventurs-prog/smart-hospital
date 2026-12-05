@@ -19,6 +19,7 @@
   "dependencies": {
     "@langchain/core": "^1.5.2",
     "@langchain/google-genai": "^2.3.8",
+    "@vladmandic/face-api": "^1.7.15",
     "bcryptjs": "^3.0.3",
     "jose": "^6.2.12",
     "lucide-react": "^1.54.0",
