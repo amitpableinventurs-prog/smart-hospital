@@ -143,9 +143,7 @@ export function FaceKiosk({ token }: { token: string }) {
       if (stop) return;
       try {
         const v = videoRef.current!;
-        const t0 = performance.now();
         const face = await readFace(v);
-        console.log("TMPDEBUG", ((await import("@vladmandic/face-api")).tf.getBackend()), Math.round(performance.now() - t0) + "ms", face ? `score ${face.score.toFixed(2)} size ${face.size.toFixed(2)}` : "no face");
         if (stop) return;
         setBox(face ? { ...face.box, vw: v.videoWidth, vh: v.videoHeight } : null);
         if (!face || face.score < MIN_SCORE) {
@@ -163,8 +161,7 @@ export function FaceKiosk({ token }: { token: string }) {
           last.current = face.descriptor;
           setPhase((p) => (p.kind === "scanning" && p.hint !== "Hold still…" ? { kind: "scanning", hint: "Hold still…" } : p));
         }
-      } catch (err) {
-        console.log("TMPDEBUG error", (err as Error).message);
+      } catch {
         // A frame that cannot be read is skipped.
       }
       if (!stop) timer = setTimeout(step, SCAN_EVERY_MS);

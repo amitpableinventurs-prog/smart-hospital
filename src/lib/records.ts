@@ -106,10 +106,13 @@ async function checkRefs(resource: ResourceDef, values: RecordValues) {
   if (Object.keys(errors).length) throw new ApiError(422, "Validation failed", errors);
 }
 
+/** Field types stored as strings, so a regular expression can match them (a regex on a date or number is a CastError). */
+const TEXT_TYPES = new Set(["text", "textarea", "select", "email", "tel", "multiselect"]);
+
 /** Text fields a keyword is matched against in a resource: its searchable fields, its label and its code. */
 function keywordConditions(resource: ResourceDef, rx: RegExp) {
   const names = new Set(resource.fields.filter((f) => f.search || (f.type === "select" && f.list)).map((f) => f.name));
-  if (resource.labelField && resource.fields.some((f) => f.name === resource.labelField && f.type !== "ref")) names.add(resource.labelField);
+  if (resource.labelField && resource.fields.some((f) => f.name === resource.labelField && TEXT_TYPES.has(f.type))) names.add(resource.labelField);
   const or: Record<string, unknown>[] = [...names].map((n) => ({ [n]: rx }));
   if (resource.codePrefix) or.push({ code: rx });
   return or;

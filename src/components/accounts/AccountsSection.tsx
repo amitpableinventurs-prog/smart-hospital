@@ -620,6 +620,7 @@ function Gstr1() {
     }
   }
   function exportHsn(d: Gstr1Data) {
+    if (!d.hsnB2b.length && !d.hsnB2c.length) return toast(`No HSN rows for ${returnPeriod(month)} — there are no taxable sales this month`, "error");
     downloadCsv(`hsn-summary_${month}.csv`, ["Table", "HSN/SAC", "Description", "UQC", "Qty", "Rate %", "Taxable", "IGST", "CGST", "SGST"],
       [...d.hsnB2b.map((h) => ["B2B", h.hsn, h.desc, h.uqc, h.qty, h.rate, h.taxable, h.iamt, h.camt, h.samt]), ...d.hsnB2c.map((h) => ["B2C", h.hsn, h.desc, h.uqc, h.qty, h.rate, h.taxable, h.iamt, h.camt, h.samt])]);
   }

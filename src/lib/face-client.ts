@@ -27,7 +27,6 @@ export function loadFaceApi(): Promise<FaceApi> {
       faceapi.nets.faceLandmark68Net.loadFromUri("/face-models"),
       faceapi.nets.faceRecognitionNet.loadFromUri("/face-models"),
     ]);
-    (window as unknown as Record<string, unknown>).__faceapiTMPDEBUG = faceapi;
     return faceapi;
   })().catch((err) => {
     loading = null;
